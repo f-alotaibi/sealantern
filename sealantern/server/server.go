@@ -1,12 +1,13 @@
 package server
 
 import (
+	"uuid"
+
 	"github.com/f-alotaibi/sealantern/minecraft/player"
 	"github.com/f-alotaibi/sealantern/pkg/command"
 	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
 
 	"github.com/f-alotaibi/sealantern/pkg/event"
-	"github.com/google/uuid"
 )
 
 type Server interface {

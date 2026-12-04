@@ -9,6 +9,7 @@ import (
 	"net"
 	"reflect"
 	"sync"
+	"uuid"
 
 	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol"
@@ -16,8 +17,6 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
 	"github.com/f-alotaibi/sealantern/pkg/component"
-
-	"github.com/google/uuid"
 )
 
 type Conn struct {

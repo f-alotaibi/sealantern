@@ -13,6 +13,7 @@ import (
 	"os"
 	"reflect"
 	"time"
+	"uuid"
 
 	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/player"
@@ -30,7 +31,6 @@ import (
 	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
 
 	"github.com/f-alotaibi/sealantern/pkg/event"
-	"github.com/google/uuid"
 )
 
 type Core struct {

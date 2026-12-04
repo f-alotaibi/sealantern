@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"time"
+	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/player"
 	"github.com/f-alotaibi/sealantern/minecraft/player/profile"
@@ -13,7 +14,6 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/world/metadata"
 	"github.com/f-alotaibi/sealantern/pkg/hologram"
 	"github.com/f-alotaibi/sealantern/sealantern/entitymanager"
-	"github.com/google/uuid"
 )
 
 type NPCPlayer struct {
@@ -29,7 +29,7 @@ func NewNPCPlayer(entityID int32, position world.Position, properties []profile.
 	b := make([]byte, 14)
 	rand.Read(b)
 	name := fmt.Sprintf("NPC-%x", b[2:6])
-	npcUUID, _ := uuid.NewRandom()
+	npcUUID := uuid.NewV4()
 	return &NPCPlayer{
 		entityID: entityID,
 		name:     name,

@@ -2,8 +2,7 @@ package uuidutil
 
 import (
 	"crypto/md5"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 func GenerateOfflineUUID(username string) uuid.UUID {

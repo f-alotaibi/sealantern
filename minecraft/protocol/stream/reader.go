@@ -4,14 +4,15 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
+	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/world"
 	"github.com/f-alotaibi/sealantern/pkg/component"
 	"github.com/f-alotaibi/sealantern/pkg/material"
 	"github.com/f-alotaibi/sealantern/pkg/slot"
-	"github.com/google/uuid"
 	"github.com/seebs/nbt"
 )
 
@@ -161,13 +162,13 @@ func (r *ProtocolReader) ReadSlotItem() (slotItem slot.SlotItem, err error) {
 func (r *ProtocolReader) ReadUUID() (uid uuid.UUID, err error) {
 	uuidArray, err := r.ReadByteArray(16)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil(), err
 	}
-	uid, err = uuid.FromBytes(uuidArray)
-	if err != nil {
-		return uuid.Nil, err
+	if len(uuidArray) != len(uid) {
+		return uuid.Nil(), fmt.Errorf("invalid UUID length %d", len(uuidArray))
 	}
-	return uid, err
+	copy(uid[:], uuidArray)
+	return uid, nil
 }
 
 func (r *ProtocolReader) ReadChatComponent() (chat *component.ChatComponent, err error) {

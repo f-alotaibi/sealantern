@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/player/connplayer"
@@ -25,7 +26,6 @@ import (
 	"github.com/f-alotaibi/sealantern/pkg/uuidutil"
 	"github.com/f-alotaibi/sealantern/sealantern/entitymanager"
 	"github.com/f-alotaibi/sealantern/sealantern/server"
-	"github.com/google/uuid"
 )
 
 type HandshakeHandler struct{}

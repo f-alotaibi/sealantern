@@ -2,13 +2,13 @@ package packet
 
 import (
 	"math"
+	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/player/clientsettings"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
 	"github.com/f-alotaibi/sealantern/minecraft/world"
 	"github.com/f-alotaibi/sealantern/pkg/slot"
-	"github.com/google/uuid"
 )
 
 type PacketHandshake struct {

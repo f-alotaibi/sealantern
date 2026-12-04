@@ -2,10 +2,9 @@ package player
 
 import (
 	"sync"
+	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/player/connplayer"
-
-	"github.com/google/uuid"
 )
 
 type PlayerRegistry struct {

@@ -2,6 +2,7 @@ package gameinstance
 
 import (
 	"fmt"
+	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/player"
 	"github.com/f-alotaibi/sealantern/minecraft/player/connplayer"
@@ -13,8 +14,6 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/world/map_world"
 	"github.com/f-alotaibi/sealantern/minecraft/world/metadata"
 	"github.com/f-alotaibi/sealantern/pkg/npc"
-
-	"github.com/google/uuid"
 )
 
 type GameInstance struct {

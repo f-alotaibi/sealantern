@@ -1,6 +1,6 @@
 package entity
 
-import "github.com/google/uuid"
+import "uuid"
 
 type Entity interface {
 	ID() int32

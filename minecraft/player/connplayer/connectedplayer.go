@@ -1,6 +1,8 @@
 package connplayer
 
 import (
+	"uuid"
+
 	"github.com/f-alotaibi/sealantern/minecraft/player/clientsettings"
 	"github.com/f-alotaibi/sealantern/minecraft/player/playerinventory"
 	"github.com/f-alotaibi/sealantern/minecraft/player/profile"
@@ -17,8 +19,6 @@ import (
 	"github.com/f-alotaibi/sealantern/pkg/permission"
 	"github.com/f-alotaibi/sealantern/pkg/scoreboard/team"
 	"github.com/f-alotaibi/sealantern/pkg/slot"
-
-	"github.com/google/uuid"
 )
 
 type ConnectedPlayer struct {

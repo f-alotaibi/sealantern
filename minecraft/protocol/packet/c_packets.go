@@ -1,13 +1,14 @@
 package packet
 
 import (
+	"uuid"
+
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
 	"github.com/f-alotaibi/sealantern/minecraft/world"
 	"github.com/f-alotaibi/sealantern/minecraft/world/metadata"
 	"github.com/f-alotaibi/sealantern/pkg/component"
 	"github.com/f-alotaibi/sealantern/pkg/slot"
-	"github.com/google/uuid"
 	"github.com/seebs/nbt"
 )
 
