@@ -8,8 +8,8 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/world"
 	"github.com/f-alotaibi/sealantern/minecraft/world/metadata"
 	"github.com/f-alotaibi/sealantern/pkg/component"
+	"github.com/f-alotaibi/sealantern/pkg/nbt"
 	"github.com/f-alotaibi/sealantern/pkg/slot"
-	"github.com/seebs/nbt"
 )
 
 type ProtocolWriter struct {
@@ -103,11 +103,7 @@ func (w *ProtocolWriter) WriteUUID(u uuid.UUID) (err error) {
 }
 
 func (w *ProtocolWriter) WriteNBTCompound(tag nbt.Compound) (err error) {
-	err = nbt.StoreUncompressed(w, tag, "")
-	if err != nil {
-		return err
-	}
-	return
+	return nbt.Write(w, "", tag)
 }
 
 func (w *ProtocolWriter) WriteBlockPosition(i world.BlockPosition) (err error) {

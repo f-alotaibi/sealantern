@@ -2,7 +2,7 @@ package slot
 
 import (
 	"github.com/f-alotaibi/sealantern/pkg/material"
-	"github.com/seebs/nbt"
+	"github.com/f-alotaibi/sealantern/pkg/nbt"
 )
 
 type SlotItem struct {
@@ -33,9 +33,13 @@ func (item SlotItem) Lore() []nbt.String {
 	if !ok {
 		return []nbt.String{}
 	}
-	lore, ok := loreList.GetStringList()
-	if !ok {
-		return []nbt.String{}
+	lore := make([]nbt.String, 0, len(loreList))
+	for _, line := range loreList {
+		s, ok := line.(nbt.String)
+		if !ok {
+			return []nbt.String{}
+		}
+		lore = append(lore, s)
 	}
 	return lore
 }
@@ -54,15 +58,14 @@ func (item *SlotItem) SetLore(lore ...string) {
 	if !ok || displayNBT == nil {
 		displayNBT = nbt.Compound{}
 	}
-	lores := make([]nbt.String, len(lore))
+	loreList := make(nbt.List, len(lore))
 	for i, s := range lore {
-		lores[i] = nbt.String(s)
+		loreList[i] = nbt.String(s)
 	}
-	loreList := nbt.MakeStringList(lores)
 	displayNBT["Lore"] = loreList
 	item.NBT["display"] = displayNBT
 }
 
 func (item *SlotItem) SetCustomNBT(key string, tag nbt.Tag) {
-	item.NBT[nbt.String(key)] = tag
+	item.NBT[key] = tag
 }

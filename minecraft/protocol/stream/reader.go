@@ -12,8 +12,8 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/world"
 	"github.com/f-alotaibi/sealantern/pkg/component"
 	"github.com/f-alotaibi/sealantern/pkg/material"
+	"github.com/f-alotaibi/sealantern/pkg/nbt"
 	"github.com/f-alotaibi/sealantern/pkg/slot"
-	"github.com/seebs/nbt"
 )
 
 type ProtocolReader struct {
@@ -122,12 +122,15 @@ func (r *ProtocolReader) ReadByteArray(length int) (data []byte, err error) {
 }
 
 func (r *ProtocolReader) ReadNBTCompound() (tag nbt.Compound, err error) {
-	nbtTag, _, err := nbt.LoadUncompressed(r)
+	_, nbtTag, err := nbt.Read(r)
+	if err != nil || nbtTag == nil {
+		return nil, err
+	}
 	tag, ok := nbtTag.(nbt.Compound)
 	if !ok {
-		return nil, nil
+		return nil, fmt.Errorf("expected NBT compound, got %v", nbtTag.Type())
 	}
-	return tag, err
+	return tag, nil
 }
 
 func (r *ProtocolReader) ReadSlotItem() (slotItem slot.SlotItem, err error) {

@@ -9,7 +9,7 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/world/chunk"
 	"github.com/f-alotaibi/sealantern/minecraft/world/map_world"
 
-	"github.com/seebs/nbt"
+	"github.com/f-alotaibi/sealantern/pkg/nbt"
 )
 
 func LoadSchematic(file string) (*map_world.Map, error) {
@@ -19,19 +19,18 @@ func LoadSchematic(file string) (*map_world.Map, error) {
 	}
 
 	br := bytes.NewReader(dat)
-	tag, _, err := nbt.LoadCompressed(br)
+	_, tag, err := nbt.ReadCompressed(br)
 	if err != nil {
 		return nil, err
 	}
 
-	if tag.Type() != nbt.TypeCompound {
+	c, ok := tag.(nbt.Compound)
+	if !ok {
 		return nil, errors.New("unknown nbt type")
 	}
 
-	c := tag.(nbt.Compound)
-
 	materials := c["Materials"].(nbt.String)
-	if materials.String() != "Alpha" {
+	if materials != "Alpha" {
 		return nil, errors.New("incompatible schematic version")
 	}
 
