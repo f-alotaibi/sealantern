@@ -26,7 +26,7 @@ type ProtocolReader struct {
 // encoded in at most 5 bytes, 7 bits per byte, least significant group first.
 func (r *ProtocolReader) ReadVarInt() (i int, err error) {
 	var v uint32
-	for n := 0; n < 5; n++ {
+	for n := range 5 {
 		b, err := r.ReadByte()
 		if err != nil {
 			return 0, err

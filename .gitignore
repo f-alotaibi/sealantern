@@ -1,0 +1,19 @@
+# Build output
+/bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Local server data
+/logs/
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local agent settings (shared settings live in .claude/settings.json)
+.claude/settings.local.json
