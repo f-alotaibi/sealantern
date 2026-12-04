@@ -14,5 +14,5 @@ func (b Block) GetMaterial() material.Material {
 }
 
 func (b Block) GetFullID() int {
-	return int(b.Id << 4) | int(b.Data & 0xF)
+	return int(b.Id<<4) | int(b.Data&0xF)
 }

@@ -740,7 +740,7 @@ func (packet *PacketPlayEntityMetadata) Write(w *stream.ProtocolWriter) (err err
 }
 
 type PacketPlayAnimationClient struct {
-	EntityID int32
+	EntityID  int32
 	Animation types.Animation
 }
 
@@ -960,7 +960,7 @@ func (packet *PacketPlayTeams) Write(w *stream.ProtocolWriter) (err error) {
 }
 
 type PacketPlaySpawnMob struct {
-	EntityID int32
+	EntityID  int32
 	MobType   types.MobType
 	Position  world.Position
 	HeadPitch uint8
@@ -1023,7 +1023,7 @@ func (packet *PacketPlaySpawnMob) Write(w *stream.ProtocolWriter) (err error) {
 }
 
 type PacketPlaySpawnObject struct {
-	EntityID int32
+	EntityID   int32
 	ObjectType types.ObjectType
 	Position   world.Position
 	Data       int
@@ -1359,7 +1359,7 @@ func (packet *PacketPlayUseBed) Write(w *stream.ProtocolWriter) (err error) {
 
 type PacketPlayCollectItem struct {
 	CollectedItemEntityID int
-	CollectorEntityID int32
+	CollectorEntityID     int32
 }
 
 func (packet *PacketPlayCollectItem) Write(w *stream.ProtocolWriter) (err error) {
@@ -1482,7 +1482,7 @@ func (packet *PacketPlayEntityTeleport) Write(w *stream.ProtocolWriter) (err err
 }
 
 type PacketPlayEntityStatus struct {
-	EntityID int32
+	EntityID     int32
 	EntityStatus uint8
 }
 
@@ -1499,7 +1499,7 @@ func (packet *PacketPlayEntityStatus) Write(w *stream.ProtocolWriter) (err error
 }
 
 type PacketPlayAttachEntity struct {
-	EntityID int32
+	EntityID  int32
 	VehicleID int // -1 to detach
 	Leash     bool
 }

@@ -133,7 +133,6 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 		}
 	}
 
-
 	// check if compression is on
 	if config.LanternConfig.Compression {
 		p.WritePacket(&packet.PacketLoginSetCompression{

@@ -281,7 +281,6 @@ func (c *Core) readPacketWithCompression(conn *socket.Conn) (packet protocol.Pac
 	return
 }
 
-
 func (c *Core) SwitchToInstance(p *connplayer.ConnectedPlayer, newInstance *gameinstance.GameInstance) {
 	if p == nil {
 		return

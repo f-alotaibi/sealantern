@@ -56,12 +56,12 @@ func LoadSchematic(file string) (*map_world.Map, error) {
 				}
 				blockID := int16(uint8(blocksArray[index]))
 				blockData := int16(uint8(data[index]))
-				m.SetBlockByID(x, y, z, uint16(blockID<<4 | (blockData & 0xF)))
+				m.SetBlockByID(x, y, z, uint16(blockID<<4|(blockData&0xF)))
 			}
 		}
 	}
 	skyLight := m.Dimension == world.OVERWORLD
-	
+
 	for actualX := 0; actualX < width; actualX += 16 {
 		for actualZ := 0; actualZ < length; actualZ += 16 {
 			chunk := m.GetChunk(int32(actualX)/16, int32(actualZ)/16)

@@ -7,8 +7,8 @@ import (
 type Chunk struct {
 	ChunkX   int32
 	ChunkZ   int32
-	data []byte
-	bitmask uint16
+	data     []byte
+	bitmask  uint16
 	Sections [16]*ChunkSection // Max is 16
 	Biomes   [256]byte
 }
@@ -71,8 +71,8 @@ func (chunk Chunk) getData(skyLight bool, entireChunk bool) ([]byte, uint16) {
 		for _, sectionID := range s.Blocks {
 			if sectionID == 0 {
 				w.WriteLittleEndianUInt16(0) // no need to convert and do all that for nothing.
-				continue;
-			} 
+				continue
+			}
 			blockID := sectionPalette[sectionID]
 			w.WriteLittleEndianUInt16(blockID)
 		}

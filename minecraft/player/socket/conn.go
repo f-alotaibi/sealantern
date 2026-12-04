@@ -63,32 +63,30 @@ func (c *Conn) WritePacket(packetOut protocol.PacketOut) (err error) {
 	return c.writePacket(packetOut, id)
 }
 
-
 func (c *Conn) writePacket(packet protocol.PacketOut, id int16) (err error) {
 	if c.Compression {
-		return c.writePacketWithCompression(packet, id)		
+		return c.writePacketWithCompression(packet, id)
 	}
 	return c.writePacketWithoutCompression(packet, id)
 }
-
 
 /*
 Without compression
 Field Name 		Field Type 		Notes
 Length 			VarInt 			Length of packet data + length of the packet ID
-Packet ID 		VarInt 	
-Data 			Byte Array 		Depends on the connection state and packet ID, see the sections below 
+Packet ID 		VarInt
+Data 			Byte Array 		Depends on the connection state and packet ID, see the sections below
 */
 func (c *Conn) writePacketWithoutCompression(packet protocol.PacketOut, id int16) (err error) {
 	packetWriter := &stream.ProtocolWriter{}
 	packetWriter.WriteVarInt(int(id)) // Packet ID
-	packet.Write(packetWriter)		  // Data
+	packet.Write(packetWriter)        // Data
 
 	packetData := packetWriter.Bytes() // Packet ID + Data Uncompressed
 
 	writer := &stream.ProtocolWriter{}
 	writer.WriteVarInt(len(packetData)) // Length
-	writer.WriteByteArray(packetData) 
+	writer.WriteByteArray(packetData)
 
 	c.Conn.Write(writer.Bytes())
 
