@@ -1,0 +1,205 @@
+# AGENTS.md
+
+Instructions for coding agents working on SeaLantern. Read this before
+changing code. `README.md` is the user-facing overview; `docs/roadmap.md`
+holds direction and known issues.
+
+## What this project is
+
+SeaLantern is a **Go library for writing Minecraft 1.8.x servers**
+(Java Edition, protocol version **47** only). The goal is to be for 1.8
+in Go what [Minestom](https://minestom.net) is for modern versions in Java:
+
+- **A library, not a server.** Users write their own `main`, build worlds,
+  subscribe to events and register commands. There is no `main` package in
+  the library itself; `examples/basic` is the reference program.
+- **No vanilla behaviour by default.** Nothing happens (chat broadcast,
+  block physics, mob AI, saving) unless the user's code or an explicit
+  opt-in API does it. Prefer exposing an event or a hook over hardcoding
+  game logic.
+- **Instances, not worlds-on-disk.** Players live in `GameInstance`s, each
+  with an in-memory `map_world.Map`. Worlds are built in code or loaded from
+  `.schematic` files.
+- **Lightweight.** Low memory per player and chunk, no reflection-heavy
+  frameworks, no third-party dependencies.
+- **1.8 only.** Do not add multi-version support, ViaVersion-style
+  translation, or post-1.8 features (offhand, 1.9 combat, and so on) unless
+  the maintainer asks for it.
+
+The project predates coding agents and was forked from typhooncore, so a lot
+of code is older and rougher than the conventions below. Follow the
+conventions in new code. Don't mass-rewrite old code unless that's the task.
+
+## Commands
+
+```sh
+make check   # gofmt check, go vet, go fix -diff, go test -race: CI runs this
+make smoke   # build examples/basic, start it, log in with tools/probe
+make run     # run the example server on :25565 (reads ./config.json)
+make fmt     # gofmt -w .
+go test ./pkg/nbt -run TestRoundTrip   # a single test
+```
+
+Before you say a change is done, `make check` must pass. Run `make smoke`
+too for any change to the protocol, login/join flow, packets, worlds or
+chunks. Unit tests alone won't catch a client that fails to join.
+`tools/probe` is a headless 1.8 client. Extend it when you add flows worth
+smoke-testing.
+
+There is no real Minecraft client in the loop. If a change can only be
+verified in-game (rendering, client-side behaviour), say so explicitly
+instead of claiming it works.
+
+## Go version and dependencies
+
+- Go **1.27** (`go.mod`). Use modern Go: generics, `range` over ints and
+  functions, `min`/`max`, `slices`/`maps`, `reflect.TypeFor`, `any`.
+  `make check` runs `go fix -diff` and fails on code that could be
+  modernized. Apply it with `go fix ./...`.
+- **Zero third-party dependencies.** `go.mod` has no `require` block. Ask
+  before adding one; prefer the standard library or a small in-tree package.
+  - UUIDs: the standard library package `uuid` (`import "uuid"`, Go 1.27+),
+    not `github.com/google/uuid`. `uuid.Nil()` is a function, there is no
+    `FromBytes` (copy into the `[16]byte`), use `uuid.NewV4()` for random.
+  - Logging: `log/slog` with key/value attributes:
+    `slog.Info("connected", "remote", addr, "conn", id)`. Packet traces use
+    `slog.Debug`; the `logs` config flag turns on debug level. Don't use
+    `log` or `fmt.Println`/`println` for diagnostics.
+  - NBT: in-tree `pkg/nbt`, written from the spec. The old `seebs/nbt` has
+    no license and must not be copied from.
+  - Events: in-tree `pkg/event`, an MIT-licensed copy of
+    `robinbraemer/event` ported to slog. Keep `pkg/event/LICENSE`.
+
+## Layout
+
+```
+sealantern/            Core: Init(), Start(), connection loop, instances, keepalive, tick
+  server/              Server interface handed to packet handlers (avoids import cycles)
+  entitymanager/       Global entity ID allocator
+config/                config.json loading (global config.LanternConfig)
+minecraft/
+  protocol/            PacketIn / PacketOut interfaces
+    stream/            ProtocolReader / ProtocolWriter: VarInt, strings, positions, slots, NBT, metadata
+    packet/            Packet structs and the packet ID registry
+      s_packets.go     Serverbound packets (client -> server): Read()
+      c_packets.go     Clientbound packets (server -> client): Write()
+      packet_registry.go  Packet IDs for both directions
+      handlers/        Handlers for serverbound packets (game logic lives here)
+    packethandler/     Maps (state, packet ID) to a handler
+  player/              Player registry, ConnectedPlayer, IPlayer, socket.Conn, profiles, inventory
+  world/               Positions, dimensions; chunk/ (sections, palette); map_world/ (Map = an instance's world); metadata/
+  entity/ blocks/ types/   Entity interfaces, blocks, protocol enums
+pkg/                   Public, mostly self-contained building blocks:
+  event/ events/       Event manager (generic) / the server's event types
+  gameinstance/        GameInstance: a world plus its players and NPCs
+  command/             Command manager and SimpleCommand
+  nbt/ component/ chat/  NBT, chat components, colours
+  npc/ hologram/ scoreboard/ gui/ inventory/ slot/ material/ itemutil/ rayutil/ schematic/ permission/ uuidutil/
+examples/basic/        Reference server built on the library
+tools/probe/           Headless protocol-47 client for smoke tests
+scripts/smoke.sh       Used by `make smoke` and CI
+```
+
+## How it works
+
+**Connection lifecycle.** `Core.Start` accepts TCP connections and runs
+`handleConnection` in a goroutine per connection. It loops `readPacket`:
+read the frame (zlib-compressed after Set Compression if enabled), look up
+the packet type by `(state, id)` in `packet_registry.go`, decode with
+`Read`, then dispatch through `packethandler.ExecutePacketHandler`.
+Handshake, Status and Login handlers get the `*socket.Conn`. Play handlers
+get the `*connplayer.ConnectedPlayer`, looked up by the connection's UUID.
+
+**Login and join.** `LoginStartHandler` assigns the UUID (offline UUID, or
+from BungeeCord forwarding when `info_fowarding` is `bungee`), sends Login
+Success, then fires `PlayerPreLoginEvent` and `PlayerPreJoinEvent`. A
+subscriber **must** call `SetInstance` on the pre-join event or the player is
+kicked. It then fires `PermissionSetupEvent` and sends Join Game. Next it
+fires `PlayerJoinEvent` and calls `GameInstance.JoinPlayer`, which teleports
+the player, sends chunks and spawns visible players.
+
+**Sending packets.** Build a clientbound struct and call
+`player.WritePacket(&packet.PacketPlayX{...})` (or `conn.WritePacket`). The
+ID comes from the type via `clientBoundPackets`; an unregistered type is
+silently dropped (ID -1). `Conn.WritePacket` is mutex-protected and safe to
+call from any goroutine.
+
+**Events.** `server.Event()` is a `pkg/event` manager. Subscribe with the
+generic helper `event.Subscribe(server.Event(), priority, func(e *events.X) {...})`.
+Higher priority runs first. Events are plain pointer structs in
+`pkg/events`. Cancellable ones expose `SetAllowed(bool)`, `Deny`, or
+similar. Handlers fire events and then check the result fields.
+Subscriber panics are recovered and logged.
+
+**Worlds.** `map_world.Map` holds chunks keyed by `chunk.ChunkKey`. A chunk
+has 16 lazily-allocated sections with a palette. Block IDs are 1.8 "full
+IDs": `id<<4 | data`. Chunk wire data is cached, so call `chunk.Reload` after
+bulk edits (see `examples/basic`). Block to chunk is always `x >> 4` and
+in-chunk is `x & 15`, never `/ 16` or `% 16`, which are wrong for negatives.
+Valid Y is `map_world.MinY..MaxY` (0..255).
+
+**Goroutines.** One per connection (reads and handles that player's
+packets), one `tick` loop (every 500 ms, not 20 TPS yet), and one keepalive
+loop (every 5 s). Shared state (`Core.instances`, player registries, world
+maps, player fields) is **not** consistently synchronized. Don't add new
+unsynchronized shared state, and use `go test -race` when touching this area.
+
+## Conventions
+
+- **Treat all client input as hostile.** Packets come from untrusted
+  clients. Never index, allocate or loop based on a client-supplied
+  length or coordinate without bounds checks. A panic in a connection
+  goroutine currently takes down the whole server: there is no `recover`
+  there yet. See `pkg/nbt/read.go` and `Map.GetBlock` for the expected
+  style.
+- **Packets** follow the existing shape: a struct with exported fields,
+  `Read(r *stream.ProtocolReader, length int) error` and/or
+  `Write(w *stream.ProtocolWriter) error`, fields in wire order, returning
+  the first error. Name them after the protocol page:
+  `PacketPlay<Name>`, `PacketLogin<Name>`, `PacketStatus<Name>`. Where a
+  name exists in both directions the clientbound one gets a `Client` suffix
+  (`PacketPlayPlayerPositionAndLookClient`). Register IDs in
+  `packet_registry.go` and cite the protocol page section in a comment for
+  anything non-obvious. To add a packet, follow
+  `.claude/skills/add-packet/SKILL.md`; the steps apply to any agent.
+- **Wire types.** VarInt is a 32-bit value in at most 5 bytes
+  (`ReadVarInt`/`WriteVarInt` handle negatives). Positions are packed
+  26/12/26-bit signed. Entity positions in many 1.8 packets are fixed-point
+  ×32 (`Position.IntX()`), and angles are 1/256 of a turn (`IntYaw()`).
+  Strings are VarInt-length-prefixed UTF-8. Chat is JSON (`pkg/component`).
+- **Errors** are returned, not panicked, from anything reachable from
+  network input. Wrap with context when it helps:
+  `fmt.Errorf("read slot: %w", err)`.
+- **Tests** use the standard `testing` package (no testify): table-driven,
+  in the package under test (`package x`, `x_test.go`). Use spec test
+  vectors where they exist (see `stream_test.go` and `nbt_test.go`). New
+  wire encoding needs a round-trip test. Bug fixes need a regression test.
+- **Public API.** `pkg/` and the exported parts of `minecraft/` and
+  `sealantern/` are what library users import. Avoid breaking renames
+  unless the task is an API redesign. When you add API, add or extend an
+  example.
+- **Formatting and style:** `gofmt`, standard Go naming for new code
+  (`ID`, `UUID`, `NewX`). Older code has `GetX`/`Getid`-style names; leave
+  them unless you're refactoring that area.
+- **Comments** explain *why* or cite the protocol, not what the next line
+  does.
+
+## Protocol references
+
+- Packet spec for 1.8.9 / protocol 47 (archived wiki.vg revision):
+  https://minecraft.wiki/w/Protocol?oldid=2772100
+- Protocol version numbers: https://minecraft.wiki/w/Minecraft_Wiki:Projects/wiki.vg_merge/Protocol_version_numbers
+- NBT format: https://minecraft.wiki/w/NBT_format
+- wiki.vg itself is gone; old `wiki.vg/...` links no longer resolve.
+
+Current minecraft.wiki pages (Chunk format, Entity metadata, and others)
+describe **modern** versions. Check that a page is the 1.8 revision before
+using it. The 1.8 entity metadata format is in the 1.8.9 packet page above.
+
+## Git
+
+- Branch from `main`. Keep commits focused: one logical change each, and
+  formatting-only changes in their own commit. Write a short imperative
+  subject, and a body explaining why for anything non-obvious.
+- Every commit should pass `make check`.
+- Don't commit `config.json` changes that are only for local testing.
