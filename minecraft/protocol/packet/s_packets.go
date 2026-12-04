@@ -3,11 +3,11 @@ package packet
 import (
 	"math"
 
-	"github.com/git-fal7/sealantern/minecraft/player/clientsettings"
-	"github.com/git-fal7/sealantern/minecraft/protocol/stream"
-	"github.com/git-fal7/sealantern/minecraft/types"
-	"github.com/git-fal7/sealantern/minecraft/world"
-	"github.com/git-fal7/sealantern/pkg/slot"
+	"github.com/f-alotaibi/sealantern/minecraft/player/clientsettings"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
+	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/minecraft/world"
+	"github.com/f-alotaibi/sealantern/pkg/slot"
 	"github.com/google/uuid"
 )
 

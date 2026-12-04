@@ -3,7 +3,7 @@ package player
 import (
 	"sync"
 
-	"github.com/git-fal7/sealantern/minecraft/player/connplayer"
+	"github.com/f-alotaibi/sealantern/minecraft/player/connplayer"
 
 	"github.com/google/uuid"
 )

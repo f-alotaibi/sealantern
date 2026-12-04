@@ -1,6 +1,6 @@
 package clientsettings
 
-import "github.com/git-fal7/sealantern/minecraft/types"
+import "github.com/f-alotaibi/sealantern/minecraft/types"
 
 type ClientSettings struct {
 	Locale             string

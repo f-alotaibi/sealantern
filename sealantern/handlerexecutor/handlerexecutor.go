@@ -1,8 +1,8 @@
 package handlerexecutor
 
 import (
-	"github.com/git-fal7/sealantern/minecraft/player/socket"
-	"github.com/git-fal7/sealantern/minecraft/protocol"
+	"github.com/f-alotaibi/sealantern/minecraft/player/socket"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol"
 )
 
 type HandlerExecutor interface {

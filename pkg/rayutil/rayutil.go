@@ -1,6 +1,6 @@
 package rayutil
 
-import "github.com/git-fal7/sealantern/minecraft/world"
+import "github.com/f-alotaibi/sealantern/minecraft/world"
 
 func GetVelocityRay(v world.Vector) world.Vector {
 	velocityRay := v

@@ -1,7 +1,7 @@
 package blocks
 
 import (
-	"github.com/git-fal7/sealantern/pkg/material"
+	"github.com/f-alotaibi/sealantern/pkg/material"
 )
 
 type Block struct {

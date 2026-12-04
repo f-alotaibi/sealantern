@@ -3,16 +3,16 @@ package gameinstance
 import (
 	"fmt"
 
-	"github.com/git-fal7/sealantern/minecraft/player"
-	"github.com/git-fal7/sealantern/minecraft/player/connplayer"
-	"github.com/git-fal7/sealantern/minecraft/protocol"
-	"github.com/git-fal7/sealantern/minecraft/protocol/packet"
-	"github.com/git-fal7/sealantern/minecraft/types"
-	"github.com/git-fal7/sealantern/minecraft/world"
-	"github.com/git-fal7/sealantern/minecraft/world/chunk"
-	"github.com/git-fal7/sealantern/minecraft/world/map_world"
-	"github.com/git-fal7/sealantern/minecraft/world/metadata"
-	"github.com/git-fal7/sealantern/pkg/npc"
+	"github.com/f-alotaibi/sealantern/minecraft/player"
+	"github.com/f-alotaibi/sealantern/minecraft/player/connplayer"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
+	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/minecraft/world"
+	"github.com/f-alotaibi/sealantern/minecraft/world/chunk"
+	"github.com/f-alotaibi/sealantern/minecraft/world/map_world"
+	"github.com/f-alotaibi/sealantern/minecraft/world/metadata"
+	"github.com/f-alotaibi/sealantern/pkg/npc"
 
 	"github.com/google/uuid"
 )

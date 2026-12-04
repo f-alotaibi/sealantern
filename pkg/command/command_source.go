@@ -1,8 +1,8 @@
 package command
 
 import (
-	"github.com/git-fal7/sealantern/pkg/component"
-	"github.com/git-fal7/sealantern/pkg/permission"
+	"github.com/f-alotaibi/sealantern/pkg/component"
+	"github.com/f-alotaibi/sealantern/pkg/permission"
 )
 
 type CommandSource interface {

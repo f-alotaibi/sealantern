@@ -1,7 +1,7 @@
 package chunk
 
 import (
-	"github.com/git-fal7/sealantern/minecraft/protocol/stream"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 )
 
 type Chunk struct {

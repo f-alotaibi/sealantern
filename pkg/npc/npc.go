@@ -1,8 +1,8 @@
 package npc
 
 import (
-	"github.com/git-fal7/sealantern/minecraft/player"
-	"github.com/git-fal7/sealantern/minecraft/world"
+	"github.com/f-alotaibi/sealantern/minecraft/player"
+	"github.com/f-alotaibi/sealantern/minecraft/world"
 )
 
 type NPC interface {

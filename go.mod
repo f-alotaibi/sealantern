@@ -1,4 +1,4 @@
-module github.com/git-fal7/sealantern
+module github.com/f-alotaibi/sealantern
 
 go 1.22
 

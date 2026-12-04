@@ -1,9 +1,9 @@
 package server
 
 import (
-	"github.com/git-fal7/sealantern/minecraft/player"
-	"github.com/git-fal7/sealantern/pkg/command"
-	"github.com/git-fal7/sealantern/pkg/gameinstance"
+	"github.com/f-alotaibi/sealantern/minecraft/player"
+	"github.com/f-alotaibi/sealantern/pkg/command"
+	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
 
 	"github.com/google/uuid"
 	"github.com/robinbraemer/event"

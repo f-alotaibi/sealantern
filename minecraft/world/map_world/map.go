@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"slices"
 
-	"github.com/git-fal7/sealantern/minecraft/blocks"
-	"github.com/git-fal7/sealantern/minecraft/player"
-	"github.com/git-fal7/sealantern/minecraft/protocol/packet"
-	"github.com/git-fal7/sealantern/minecraft/world"
-	"github.com/git-fal7/sealantern/minecraft/world/chunk"
+	"github.com/f-alotaibi/sealantern/minecraft/blocks"
+	"github.com/f-alotaibi/sealantern/minecraft/player"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
+	"github.com/f-alotaibi/sealantern/minecraft/world"
+	"github.com/f-alotaibi/sealantern/minecraft/world/chunk"
 )
 
 type Map struct {

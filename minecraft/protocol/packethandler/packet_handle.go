@@ -1,13 +1,13 @@
 package packethandler
 
 import (
-	"github.com/git-fal7/sealantern/minecraft/player"
-	"github.com/git-fal7/sealantern/minecraft/player/socket"
-	"github.com/git-fal7/sealantern/minecraft/protocol"
-	"github.com/git-fal7/sealantern/minecraft/protocol/handler"
-	"github.com/git-fal7/sealantern/minecraft/protocol/packet/handlers"
-	"github.com/git-fal7/sealantern/minecraft/types"
-	"github.com/git-fal7/sealantern/sealantern/server"
+	"github.com/f-alotaibi/sealantern/minecraft/player"
+	"github.com/f-alotaibi/sealantern/minecraft/player/socket"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/handler"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet/handlers"
+	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/sealantern/server"
 )
 
 var (

@@ -1,12 +1,12 @@
 package playerinventory
 
 import (
-	"github.com/git-fal7/sealantern/minecraft/protocol"
-	"github.com/git-fal7/sealantern/minecraft/protocol/packet"
-	"github.com/git-fal7/sealantern/minecraft/types"
-	"github.com/git-fal7/sealantern/pkg/itemutil"
-	"github.com/git-fal7/sealantern/pkg/material"
-	"github.com/git-fal7/sealantern/pkg/slot"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
+	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/pkg/itemutil"
+	"github.com/f-alotaibi/sealantern/pkg/material"
+	"github.com/f-alotaibi/sealantern/pkg/slot"
 )
 
 type PlayerInventory struct {

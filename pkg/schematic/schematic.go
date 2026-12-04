@@ -5,9 +5,9 @@ import (
 	"errors"
 	"os"
 
-	"github.com/git-fal7/sealantern/minecraft/world"
-	"github.com/git-fal7/sealantern/minecraft/world/chunk"
-	"github.com/git-fal7/sealantern/minecraft/world/map_world"
+	"github.com/f-alotaibi/sealantern/minecraft/world"
+	"github.com/f-alotaibi/sealantern/minecraft/world/chunk"
+	"github.com/f-alotaibi/sealantern/minecraft/world/map_world"
 
 	"github.com/seebs/nbt"
 )

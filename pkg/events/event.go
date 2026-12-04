@@ -1,17 +1,17 @@
 package events
 
 import (
-	"github.com/git-fal7/sealantern/minecraft/blocks"
-	"github.com/git-fal7/sealantern/minecraft/player"
-	"github.com/git-fal7/sealantern/minecraft/player/socket"
-	"github.com/git-fal7/sealantern/minecraft/types"
-	"github.com/git-fal7/sealantern/minecraft/world"
-	"github.com/git-fal7/sealantern/pkg/component"
-	"github.com/git-fal7/sealantern/pkg/gameinstance"
-	"github.com/git-fal7/sealantern/pkg/inventory"
-	"github.com/git-fal7/sealantern/pkg/npc"
-	"github.com/git-fal7/sealantern/pkg/permission"
-	"github.com/git-fal7/sealantern/pkg/slot"
+	"github.com/f-alotaibi/sealantern/minecraft/blocks"
+	"github.com/f-alotaibi/sealantern/minecraft/player"
+	"github.com/f-alotaibi/sealantern/minecraft/player/socket"
+	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/minecraft/world"
+	"github.com/f-alotaibi/sealantern/pkg/component"
+	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
+	"github.com/f-alotaibi/sealantern/pkg/inventory"
+	"github.com/f-alotaibi/sealantern/pkg/npc"
+	"github.com/f-alotaibi/sealantern/pkg/permission"
+	"github.com/f-alotaibi/sealantern/pkg/slot"
 )
 
 type PlayerPreLoginResult uint8

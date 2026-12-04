@@ -1,6 +1,6 @@
 package inventory
 
-import "github.com/git-fal7/sealantern/minecraft/protocol"
+import "github.com/f-alotaibi/sealantern/minecraft/protocol"
 
 type Inventory interface {
 	ID() uint8

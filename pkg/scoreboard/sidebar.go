@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/git-fal7/sealantern/minecraft/player"
-	"github.com/git-fal7/sealantern/minecraft/protocol"
-	"github.com/git-fal7/sealantern/minecraft/protocol/packet"
-	"github.com/git-fal7/sealantern/minecraft/types"
-	"github.com/git-fal7/sealantern/pkg/scoreboard/team"
+	"github.com/f-alotaibi/sealantern/minecraft/player"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
+	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/pkg/scoreboard/team"
 )
 
 type ScoreboardSidebar struct {

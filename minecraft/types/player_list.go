@@ -1,8 +1,8 @@
 package types
 
 import (
-	"github.com/git-fal7/sealantern/minecraft/player/profile"
-	"github.com/git-fal7/sealantern/pkg/component"
+	"github.com/f-alotaibi/sealantern/minecraft/player/profile"
+	"github.com/f-alotaibi/sealantern/pkg/component"
 )
 
 type PlayerListEntry struct {

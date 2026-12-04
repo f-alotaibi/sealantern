@@ -3,7 +3,7 @@ package component
 import (
 	"encoding/json"
 
-	"github.com/git-fal7/sealantern/pkg/chat"
+	"github.com/f-alotaibi/sealantern/pkg/chat"
 )
 
 type IChatComponent interface {

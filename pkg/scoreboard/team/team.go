@@ -4,8 +4,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/git-fal7/sealantern/minecraft/protocol/packet"
-	"github.com/git-fal7/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
+	"github.com/f-alotaibi/sealantern/minecraft/types"
 )
 
 type Team struct {

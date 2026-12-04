@@ -1,18 +1,18 @@
 package player
 
 import (
-	"github.com/git-fal7/sealantern/minecraft/entity"
-	"github.com/git-fal7/sealantern/minecraft/player/clientsettings"
-	"github.com/git-fal7/sealantern/minecraft/player/playerinventory"
-	"github.com/git-fal7/sealantern/minecraft/player/profile"
-	"github.com/git-fal7/sealantern/minecraft/protocol"
-	"github.com/git-fal7/sealantern/minecraft/types"
-	"github.com/git-fal7/sealantern/minecraft/world"
-	"github.com/git-fal7/sealantern/minecraft/world/chunk"
-	"github.com/git-fal7/sealantern/minecraft/world/metadata"
-	"github.com/git-fal7/sealantern/pkg/component"
-	"github.com/git-fal7/sealantern/pkg/inventory"
-	"github.com/git-fal7/sealantern/pkg/scoreboard/team"
+	"github.com/f-alotaibi/sealantern/minecraft/entity"
+	"github.com/f-alotaibi/sealantern/minecraft/player/clientsettings"
+	"github.com/f-alotaibi/sealantern/minecraft/player/playerinventory"
+	"github.com/f-alotaibi/sealantern/minecraft/player/profile"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol"
+	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/minecraft/world"
+	"github.com/f-alotaibi/sealantern/minecraft/world/chunk"
+	"github.com/f-alotaibi/sealantern/minecraft/world/metadata"
+	"github.com/f-alotaibi/sealantern/pkg/component"
+	"github.com/f-alotaibi/sealantern/pkg/inventory"
+	"github.com/f-alotaibi/sealantern/pkg/scoreboard/team"
 )
 
 type IPlayer interface {

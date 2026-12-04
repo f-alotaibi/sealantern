@@ -10,12 +10,12 @@ import (
 	"reflect"
 	"sync"
 
-	"github.com/git-fal7/sealantern/config"
-	"github.com/git-fal7/sealantern/minecraft/protocol"
-	"github.com/git-fal7/sealantern/minecraft/protocol/packet"
-	"github.com/git-fal7/sealantern/minecraft/protocol/stream"
-	"github.com/git-fal7/sealantern/minecraft/types"
-	"github.com/git-fal7/sealantern/pkg/component"
+	"github.com/f-alotaibi/sealantern/config"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
+	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
+	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/pkg/component"
 
 	"github.com/google/uuid"
 )
