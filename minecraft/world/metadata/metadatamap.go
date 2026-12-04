@@ -1,3 +1,3 @@
 package metadata
 
-type MetadataMap map[MetadataIndex]interface{}
+type MetadataMap map[MetadataIndex]any

@@ -3,8 +3,8 @@ package component
 import "fmt"
 
 type ClickAction struct {
-	Action string      `json:"action"`
-	Value  interface{} `json:"value"`
+	Action string `json:"action"`
+	Value  any    `json:"value"`
 }
 
 func ClickOpenURL(url string) *ClickAction {

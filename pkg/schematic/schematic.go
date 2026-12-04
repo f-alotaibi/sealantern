@@ -47,9 +47,9 @@ func LoadSchematic(file string) (*map_world.Map, error) {
 
 	blocksArray := []int8(c["Blocks"].(nbt.ByteArray))
 	data := []int8(c["Data"].(nbt.ByteArray))
-	for x := 0; x < width; x++ {
-		for z := 0; z < length; z++ {
-			for y := 0; y < height; y++ {
+	for x := range width {
+		for z := range length {
+			for y := range height {
 				index := y*width*length + z*width + x
 				if blocksArray[index] == 0 {
 					continue

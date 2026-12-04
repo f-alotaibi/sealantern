@@ -4,8 +4,7 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 )
 
-type Packet interface {
-}
+type Packet any
 
 // Server
 type PacketIn interface {

@@ -158,7 +158,7 @@ func (c *Core) handleConnection(conn *socket.Conn, id int) {
 	log.Printf("%s(#%d) disconnected.", conn.RemoteAddr().String(), id)
 }
 
-func (c *Core) GetConfig(config interface{}) {
+func (c *Core) GetConfig(config any) {
 	file, err := os.ReadFile("./config.json")
 	if err != nil {
 		panic(err)

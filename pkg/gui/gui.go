@@ -64,7 +64,7 @@ func (gui *GUIInventory) FillRow(row int, slotItem slot.SlotItem) {
 	if row >= (len(gui.slots) / 9) {
 		return
 	}
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		gui.slots[i+(row*9)] = slotItem
 	}
 }

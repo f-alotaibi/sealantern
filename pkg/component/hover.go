@@ -5,12 +5,12 @@ import (
 )
 
 type HoverAction struct {
-	Action string      `json:"action"`
-	Value  interface{} `json:"value"`
+	Action string `json:"action"`
+	Value  any    `json:"value"`
 }
 
 func HoverText(components []IChatComponent) *HoverAction {
-	messages := make([]interface{}, 0)
+	messages := make([]any, 0)
 	for _, c := range components {
 		j, err := c.JSON()
 		if err == nil {

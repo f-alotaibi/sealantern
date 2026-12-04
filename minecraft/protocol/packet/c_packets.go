@@ -1820,7 +1820,7 @@ func (packet *PacketPlayUpdateSign) Read(r *stream.ProtocolReader, length int) (
 	if err != nil {
 		return
 	}
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		packet.Components[i], err = r.ReadChatComponent()
 		if err != nil {
 			return

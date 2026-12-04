@@ -2,6 +2,7 @@ package map_world
 
 import (
 	"bytes"
+	"maps"
 	"slices"
 
 	"github.com/f-alotaibi/sealantern/minecraft/blocks"
@@ -56,9 +57,7 @@ func (m *Map) GetChunk(x int32, z int32) *chunk.Chunk {
 
 func (m *Map) SendChunksAroundPlayer(p player.IPlayer) (map[chunk.ChunkKey]bool, map[chunk.ChunkKey]bool) {
 	prevChunks := make(map[chunk.ChunkKey]bool)
-	for k, v := range p.KnownChunks() {
-		prevChunks[k] = v
-	}
+	maps.Copy(prevChunks, p.KnownChunks())
 	newChunksSlice := make([]chunk.ChunkKey, 0)
 	newChunks := make(map[chunk.ChunkKey]bool)
 

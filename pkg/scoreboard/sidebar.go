@@ -19,12 +19,10 @@ type ScoreboardSidebar struct {
 
 func NewSidebar(name string) *ScoreboardSidebar {
 	return &ScoreboardSidebar{
-		ScoreboardObjective: ScoreboardObjective{
-			Name:        name,
-			DisplayName: "",
-			RenderType:  types.ObjectiveRenderTypeInteger,
-		},
-		Viewers: make([]player.IPlayer, 0),
+		Name:        name,
+		DisplayName: "",
+		RenderType:  types.ObjectiveRenderTypeInteger,
+		Viewers:     make([]player.IPlayer, 0),
 	}
 }
 func (sidebar *ScoreboardSidebar) UpdateLinesString(lines ...string) {
@@ -46,17 +44,15 @@ func (sidebar *ScoreboardSidebar) UpdateLines(lines []string) {
 		// Add extra lines
 		for i := len(sidebar.Lines); i < len(lines); i++ {
 			sidebar.Lines = append(sidebar.Lines, &ScoreboardSidebarLine{
-				Team: team.Team{
-					Name:              fmt.Sprintf("__fakeScore%d", i),
-					DisplayName:       "",
-					FriendlyFire:      types.TeamFriendlyFireOff,
-					NameTagVisibility: types.TeamNameTagVisibilityAlways,
-					Color:             0,
-				},
+				Name:              fmt.Sprintf("__fakeScore%d", i),
+				DisplayName:       "",
+				FriendlyFire:      types.TeamFriendlyFireOff,
+				NameTagVisibility: types.TeamNameTagVisibilityAlways,
+				Color:             0,
 			})
 		}
 	}
-	for i := 0; i < len(lines); i++ {
+	for i := range lines {
 		sidebar.UpdateLine(i, lines[i])
 	}
 }
