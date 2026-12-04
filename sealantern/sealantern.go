@@ -7,7 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"math/rand"
 	"net"
 	"os"
@@ -44,6 +44,9 @@ type Core struct {
 
 func Init() *Core {
 	config.InitConfig()
+	if config.LanternConfig.Logs {
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+	}
 	c := &Core{
 		connCounter:    0,
 		brand:          "SeaLantern",
@@ -60,15 +63,16 @@ func Init() *Core {
 func (c *Core) Start() {
 	ln, err := net.Listen("tcp", config.LanternConfig.ListenAddress)
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("failed to listen", "addr", config.LanternConfig.ListenAddress, "err", err)
+		os.Exit(1)
 	}
-	log.Println("Server launched on port", config.LanternConfig.ListenAddress)
+	slog.Info("server launched", "addr", config.LanternConfig.ListenAddress)
 	go c.keepAlive()
 	go c.tick()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			log.Print(err)
+			slog.Error("failed to accept connection", "err", err)
 		} else {
 			c.connCounter += 1
 			socketConn := socket.NewConn(conn)
@@ -129,7 +133,7 @@ func (c *Core) keepAlive() {
 func (c *Core) handleConnection(conn *socket.Conn, id int) {
 	defer conn.Close()
 
-	log.Printf("%s(#%d) connected.", conn.RemoteAddr().String(), id)
+	slog.Info("connected", "remote", conn.RemoteAddr().String(), "conn", id)
 
 	for {
 		var err error
@@ -155,7 +159,7 @@ func (c *Core) handleConnection(conn *socket.Conn, id int) {
 		}
 	}
 	conn.Disconnected = true
-	log.Printf("%s(#%d) disconnected.", conn.RemoteAddr().String(), id)
+	slog.Info("disconnected", "remote", conn.RemoteAddr().String(), "conn", id)
 }
 
 func (c *Core) GetConfig(config any) {
@@ -216,7 +220,7 @@ func (c *Core) readPacketWithoutCompression(conn *socket.Conn) (packet protocol.
 	} else if packet != nil {
 		if config.LanternConfig.Logs {
 			if id != 0x03 {
-				log.Printf("# -> %d %s %s", id, reflect.TypeOf(packet), fmt.Sprint(packet))
+				slog.Debug("packet in", "id", id, "type", reflect.TypeOf(packet), "packet", fmt.Sprint(packet))
 			}
 		}
 		packethandler.ExecutePacketHandler(conn, packet, id, c.playerRegistry)
@@ -273,7 +277,7 @@ func (c *Core) readPacketWithCompression(conn *socket.Conn) (packet protocol.Pac
 	if packet != nil {
 		if config.LanternConfig.Logs {
 			if id != 0x03 {
-				log.Printf("#%d u-> %d %s %s", conn.State, id, reflect.TypeOf(packet), fmt.Sprint(packet))
+				slog.Debug("packet in (uncompressed)", "state", conn.State, "id", id, "type", reflect.TypeOf(packet), "packet", fmt.Sprint(packet))
 			}
 		}
 		packethandler.ExecutePacketHandler(conn, packet, id, c.playerRegistry)

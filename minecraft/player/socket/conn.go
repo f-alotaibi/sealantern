@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"reflect"
 	"sync"
@@ -91,7 +91,7 @@ func (c *Conn) writePacketWithoutCompression(packet protocol.PacketOut, id int16
 
 	if config.LanternConfig.Logs {
 		if id != 0x26 {
-			log.Printf("# <- %d %s %s", id, reflect.TypeOf(packet), fmt.Sprint(packet))
+			slog.Debug("packet out", "id", id, "type", reflect.TypeOf(packet), "packet", fmt.Sprint(packet))
 		}
 	}
 	return nil
@@ -138,7 +138,7 @@ func (c *Conn) writePacketWithCompression(packet protocol.PacketOut, id int16) (
 
 	if config.LanternConfig.Logs {
 		if id != 0x26 {
-			log.Printf("# <- %d %s %s", id, reflect.TypeOf(packet), fmt.Sprint(packet))
+			slog.Debug("packet out", "id", id, "type", reflect.TypeOf(packet), "packet", fmt.Sprint(packet))
 		}
 	}
 	return nil
@@ -149,7 +149,7 @@ func (c *Conn) HandlePacket(id int, length int, reader *stream.ProtocolReader) (
 
 	if typ == nil {
 		if config.LanternConfig.Logs {
-			log.Printf(" -> Unknown packet #%d\n", id)
+			slog.Debug("unknown packet", "state", c.State, "id", id)
 		}
 
 		var buff []byte
