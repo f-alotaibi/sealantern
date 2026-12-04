@@ -18,22 +18,35 @@ type Map struct {
 	ChunkMap  map[chunk.ChunkKey]*chunk.Chunk
 }
 
+// MinY and MaxY bound the block Y coordinates a 1.8 world can hold.
+const (
+	MinY = 0
+	MaxY = 255
+)
+
 func (m *Map) SetBlock(x, y, z int, blk blocks.Block) {
-	chunk := m.GetChunk(int32(x)/16, int32(z)/16)
-	chunkSection := chunk.GetSection(y/16, m.Dimension == world.OVERWORLD)
-	chunkSection.SetBlock(x%16, y%16, z%16, uint16(blk.GetFullID()))
+	m.SetBlockByID(x, y, z, uint16(blk.GetFullID()))
 }
 
+// SetBlockByID sets the block at x, y, z. Positions outside MinY..MaxY are ignored.
 func (m *Map) SetBlockByID(x, y, z int, fullId uint16) {
-	chunk := m.GetChunk(int32(x)/16, int32(z)/16)
-	chunkSection := chunk.GetSection(y/16, m.Dimension == world.OVERWORLD)
-	chunkSection.SetBlock(x%16, y%16, z%16, fullId)
+	if y < MinY || y > MaxY {
+		return
+	}
+	// >> and & floor towards negative infinity, unlike / and %.
+	chunk := m.GetChunk(int32(x>>4), int32(z>>4))
+	chunkSection := chunk.GetSection(y>>4, m.Dimension == world.OVERWORLD)
+	chunkSection.SetBlock(x&15, y&15, z&15, fullId)
 }
 
+// GetBlock returns the block at x, y, z. Positions outside MinY..MaxY are air.
 func (m *Map) GetBlock(x, y, z int) blocks.Block {
-	chunk := m.GetChunk(int32(x)/16, int32(z)/16)
-	chunkSection := chunk.GetSection(y/16, m.Dimension == world.OVERWORLD)
-	fullId := int(chunkSection.Palette.GetContent()[chunkSection.Blocks[(y%16)<<8|(z%16)<<4|(x%16)]])
+	if y < MinY || y > MaxY {
+		return blocks.Block{}
+	}
+	chunk := m.GetChunk(int32(x>>4), int32(z>>4))
+	chunkSection := chunk.GetSection(y>>4, m.Dimension == world.OVERWORLD)
+	fullId := int(chunkSection.Palette.GetContent()[chunkSection.Blocks[(y&15)<<8|(z&15)<<4|(x&15)]])
 	return blocks.Block{
 		Id:   uint16(fullId >> 4),
 		Data: uint8(fullId & 0xf),

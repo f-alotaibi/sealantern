@@ -197,8 +197,8 @@ func (instance *GameInstance) Tick() {
 			}
 			pBlockPos := player.Position().ToBlockPosition()
 			chunkKey := chunk.ChunkKey{
-				X: int32(pBlockPos.X) / 16,
-				Z: int32(pBlockPos.Z) / 16,
+				X: int32(pBlockPos.X >> 4),
+				Z: int32(pBlockPos.Z >> 4),
 			}
 			if newChunks[chunkKey] {
 				p.WritePacket(&packet.PacketPlaySpawnPlayer{
@@ -217,8 +217,8 @@ func (instance *GameInstance) Tick() {
 		for _, npc := range instance.NPCs {
 			pBlockPos := npc.Position().ToBlockPosition()
 			chunkKey := chunk.ChunkKey{
-				X: int32(pBlockPos.X) / 16,
-				Z: int32(pBlockPos.Z) / 16,
+				X: int32(pBlockPos.X >> 4),
+				Z: int32(pBlockPos.Z >> 4),
 			}
 			if newChunks[chunkKey] {
 				npc.SendPackets(p)

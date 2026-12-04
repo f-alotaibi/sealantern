@@ -1,5 +1,7 @@
 package world
 
+import "math"
+
 type Position struct {
 	X     float64 `json:"x"`
 	Y     float64 `json:"y"`
@@ -48,9 +50,9 @@ func (p Position) ToVector() Vector {
 
 func (p Position) ToBlockPosition() BlockPosition {
 	return BlockPosition{
-		X: int(p.X),
-		Y: int(p.Y),
-		Z: int(p.Z),
+		X: int(math.Floor(p.X)),
+		Y: int(math.Floor(p.Y)),
+		Z: int(math.Floor(p.Z)),
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -21,12 +22,21 @@ type ProtocolReader struct {
 	Buffer [16]byte
 }
 
+// ReadVarInt reads a Minecraft VarInt: a 32-bit two's complement integer
+// encoded in at most 5 bytes, 7 bits per byte, least significant group first.
 func (r *ProtocolReader) ReadVarInt() (i int, err error) {
-	v, err := binary.ReadUvarint(r)
-	if err != nil {
-		return 0, err
+	var v uint32
+	for n := 0; n < 5; n++ {
+		b, err := r.ReadByte()
+		if err != nil {
+			return 0, err
+		}
+		v |= uint32(b&0x7f) << (7 * n)
+		if b&0x80 == 0 {
+			return int(int32(v)), nil
+		}
 	}
-	return int(v), nil
+	return 0, errors.New("VarInt is too big")
 }
 
 func (r *ProtocolReader) ReadBool() (b bool, err error) {
@@ -78,9 +88,11 @@ func (r *ProtocolReader) ReadBlockPosition() (i world.BlockPosition, err error) 
 		return world.BlockPosition{}, err
 	}
 	pos := world.BlockPosition{}
-	pos.X = int(val >> 38)
-	pos.Y = int((val >> 26) & 0xFFF)
-	pos.Z = int(val << 38 >> 38)
+	// X and Z are signed 26-bit, Y is signed 12-bit; shift as int64 to sign-extend.
+	v := int64(val)
+	pos.X = int(v >> 38)
+	pos.Y = int(v << 26 >> 52)
+	pos.Z = int(v << 38 >> 38)
 	return pos, nil
 }
 

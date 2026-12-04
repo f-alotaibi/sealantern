@@ -16,11 +16,15 @@ type ProtocolWriter struct {
 	bytes.Buffer
 }
 
+// WriteVarInt writes i as a Minecraft VarInt. i is truncated to 32 bits,
+// so negative values take the full 5 bytes.
 func (w *ProtocolWriter) WriteVarInt(i int) (err error) {
-	varIntBuf := make([]byte, binary.MaxVarintLen64)
-	encodedLen := binary.PutUvarint(varIntBuf, uint64(i))
-	_, err = w.Write(varIntBuf[:encodedLen])
-	return
+	v := uint32(int32(i))
+	for v >= 0x80 {
+		w.WriteByte(byte(v) | 0x80)
+		v >>= 7
+	}
+	return w.WriteByte(byte(v))
 }
 
 func (w *ProtocolWriter) WriteBool(b bool) (err error) {
