@@ -5,8 +5,8 @@ import (
 	"github.com/f-alotaibi/sealantern/pkg/command"
 	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
 
+	"github.com/f-alotaibi/sealantern/pkg/event"
 	"github.com/google/uuid"
-	"github.com/robinbraemer/event"
 )
 
 type Server interface {
