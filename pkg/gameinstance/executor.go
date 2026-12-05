@@ -179,3 +179,12 @@ func run(fn func()) {
 	}()
 	fn()
 }
+
+// QueueLen returns how many tasks are waiting to run on the instance's
+// goroutine, for monitoring.
+func (instance *GameInstance) QueueLen() int {
+	e := &instance.exec
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.queue)
+}

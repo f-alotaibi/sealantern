@@ -453,11 +453,14 @@ func (c *Core) readPacket(conn *socket.Conn) (protocol.PacketIn, error) {
 		slog.Debug("packet in", "state", conn.State, "id", id, "type", reflect.TypeOf(pk), "packet", fmt.Sprint(pk))
 	}
 	// Play-state packets run on the goroutine of the player's instance,
-	// which owns the player's and the instance's state.
+	// which owns the player's and the instance's state. The connection
+	// waits for each one (Sync): that keeps at most one task per
+	// connection queued, so a client can't outrun a busy instance and grow
+	// its queue without bound.
 	if conn.State == types.PLAY {
 		if p := c.playerRegistry.GetPlayerFromUUID(conn.UUID); p != nil && p.Conn == conn {
 			if owner := p.Owner(); owner != nil {
-				owner.Execute(func() { c.handlers.Execute(conn, pk, id, c.playerRegistry) })
+				owner.Sync(func() { c.handlers.Execute(conn, pk, id, c.playerRegistry) })
 				return pk, nil
 			}
 		}

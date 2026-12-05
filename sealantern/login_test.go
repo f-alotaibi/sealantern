@@ -487,3 +487,25 @@ func TestPlayerStateOwnedByInstance(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// A client must not be able to queue packets on its instance faster than
+// the instance handles them: the connection waits for each packet to be
+// handled, so the queue holds at most one task per connection.
+func TestInstanceQueueIsBounded(t *testing.T) {
+	c, addr := testServer(t)
+	lobby := c.GetGameInstance("lobby")
+	cl := dial(t, addr)
+	cl.login("Flooder")
+	cl.until(0x01)
+
+	release := make(chan struct{})
+	lobby.Execute(func() { <-release }) // the instance is busy
+	defer close(release)
+	for range 200 {
+		cl.send(frame(0x0A)) // arm swing
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := lobby.QueueLen(); n > 2 {
+		t.Fatalf("%d tasks queued on the instance from one connection", n)
+	}
+}
