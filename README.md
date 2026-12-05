@@ -48,7 +48,7 @@ Connect with a 1.8.x client to `localhost`. Settings are read from
 | `bungeeguard_tokens` | tokens accepted in `bungeeguard` mode; list several to rotate them |
 | `trusted_proxies` | proxy IPs or CIDR ranges; exempt from the per-IP limit, and in proxy modes the only addresses allowed to connect |
 | `max_connections` | open connections allowed in total (default 1000, `0` = unlimited) |
-| `max_connections_per_ip` | open connections allowed from one IP (default 8, `0` = unlimited); not applied in proxy modes, where every player has the proxy's IP |
+| `max_connections_per_ip` | open connections allowed from one IPv4 address or IPv6 /64 network (default 8, `0` = unlimited); not applied in proxy modes, where every player has the proxy's IP |
 
 Missing keys get their defaults. A connection over a limit is closed immediately.
 

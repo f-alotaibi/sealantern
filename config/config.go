@@ -19,8 +19,8 @@ type Config struct {
 
 	// MaxConnections limits open connections in total; 0 is unlimited.
 	MaxConnections int `json:"max_connections"`
-	// MaxConnectionsPerIP limits open connections from one IP address; 0
-	// is unlimited. It does not apply in bungee and bungeeguard modes,
+	// MaxConnectionsPerIP limits open connections from one IPv4 address or
+	// one IPv6 /64 network; 0 is unlimited. It does not apply in bungee and bungeeguard modes,
 	// where every player connects from the proxy's address.
 	MaxConnectionsPerIP int `json:"max_connections_per_ip"`
 	// BungeeGuardTokens are the tokens accepted in bungeeguard mode (more

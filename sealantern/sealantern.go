@@ -106,7 +106,7 @@ func (c *Core) acceptConn(conn net.Conn, id int) {
 	if trusted || (proxied && len(cfg.TrustedProxies) == 0) {
 		perIP = 0 // a proxy carries many players from one address
 	}
-	release, ok := c.limits.acquire(ip, cfg.MaxConnections, perIP)
+	release, ok := c.limits.acquire(limitKey(addr), cfg.MaxConnections, perIP)
 	if !ok {
 		slog.Debug("refusing connection: limit reached", "remote", conn.RemoteAddr().String())
 		conn.Close()
@@ -118,7 +118,7 @@ func (c *Core) acceptConn(conn net.Conn, id int) {
 	})
 }
 
-// connLimiter counts open connections in total and per IP address.
+// connLimiter counts open connections in total and per limitKey.
 type connLimiter struct {
 	mu    sync.Mutex
 	total int
@@ -364,4 +364,15 @@ func (c *Core) SwitchToInstance(p *connplayer.ConnectedPlayer, newInstance *game
 		Player:          p,
 		CurrentInstance: newInstance,
 	})
+}
+
+// limitKey is what the per-IP limit counts: the exact address for IPv4,
+// and the /64 network for IPv6, since one IPv6 user usually controls a
+// whole /64 and could otherwise get a fresh budget per address.
+func limitKey(addr netip.Addr) string {
+	addr = addr.Unmap()
+	if addr.Is6() {
+		return netip.PrefixFrom(addr, 64).Masked().String()
+	}
+	return addr.String()
 }
