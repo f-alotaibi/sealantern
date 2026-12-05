@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/binary"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 	"uuid"
@@ -33,6 +34,10 @@ type HandshakeHandler struct{}
 func (h *HandshakeHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) {
 	// set player state, address
 	packet, _ := protoPacket.(*packet.PacketHandshake)
+	if packet.State != types.STATUS && packet.State != types.LOGIN {
+		p.Disconnect(nil)
+		return
+	}
 	if config.LanternConfig.InfoFowarding == config.InfoFowardingBungeeMode {
 		split := strings.Split(packet.Address, "\x00")
 		if (len(split) == 3 && split[2] != "") || len(split) == 4 {
@@ -42,6 +47,41 @@ func (h *HandshakeHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) {
 	p.State = packet.State
 	p.Protocol = int32(packet.Protocol)
 }
+
+// validUsername reports whether name is a valid 1.8 username:
+// 1 to 16 characters from [A-Za-z0-9_].
+func validUsername(name string) bool {
+	if len(name) == 0 || len(name) > 16 {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// replaceExistingSession kicks the player already online with id, as
+// vanilla does, and waits for that session to be cleaned up so the new one
+// can register. It reports false if the old session did not go away.
+func (h *LoginStartHandler) replaceExistingSession(id uuid.UUID) bool {
+	registry := h.Server.GetPlayerRegistry()
+	old := registry.GetPlayerFromUUID(id)
+	if old == nil {
+		return true
+	}
+	old.Disconnect(component.ChatMessage("You logged in from another location"))
+	for deadline := time.Now().Add(sessionReplaceTimeout); time.Now().Before(deadline); {
+		if registry.GetPlayerFromUUID(id) == nil {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
+const sessionReplaceTimeout = 5 * time.Second
 
 type StatusRequestHandler struct {
 	Server server.Server
@@ -96,8 +136,12 @@ type LoginStartHandler struct {
 func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) {
 	loginStartPacket, _ := protoPacket.(*packet.PacketLoginStart)
 	if p.Protocol != 47 {
-		println(p.Protocol)
-		p.Disconnect(component.ChatMessage("Bad version"))
+		slog.Debug("rejected login: unsupported protocol", "protocol", p.Protocol)
+		p.Disconnect(component.ChatMessage("Unsupported version: this server runs Minecraft 1.8"))
+		return
+	}
+	if !validUsername(loginStartPacket.Username) {
+		p.Disconnect(component.ChatMessage("Invalid username"))
 		return
 	}
 
@@ -111,7 +155,12 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 		proxyData := p.ProxyData
 		// 0: hostname
 		// 1: spoofed addres
-		p.UUID, _ = uuid.Parse(proxyData[2])
+		forwarded, err := uuid.Parse(proxyData[2])
+		if err != nil {
+			p.Disconnect(component.ChatMessage("Invalid forwarded UUID"))
+			return
+		}
+		p.UUID = forwarded
 		playerProfile = &profile.PlayerProfile{
 			UUID: p.UUID,
 			Name: p.Username,
@@ -133,6 +182,20 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 		}
 	}
 
+	preLoginEvent := &events.PlayerPreLoginEvent{
+		Connection:     p,
+		PreLoginResult: events.AllowedPreLogin,
+	}
+	h.Server.Event().Fire(preLoginEvent)
+	if preLoginEvent.PreLoginResult == events.DeniedPreLogin {
+		p.Disconnect(preLoginEvent.Reason)
+		return
+	}
+	if !h.replaceExistingSession(p.UUID) {
+		p.Disconnect(component.ChatMessage("You are already logged in"))
+		return
+	}
+
 	// check if compression is on
 	if config.LanternConfig.Compression {
 		p.WritePacket(&packet.PacketLoginSetCompression{
@@ -145,14 +208,6 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 		UUID:     p.UUID,
 		Username: p.Username,
 	})
-	preLoginEvent := &events.PlayerPreLoginEvent{
-		Connection:     p,
-		PreLoginResult: events.AllowedPreLogin,
-	}
-	h.Server.Event().Fire(preLoginEvent)
-	if preLoginEvent.PreLoginResult == events.DeniedPreLogin {
-		p.Disconnect(preLoginEvent.Reason)
-	}
 
 	player := connplayer.NewconnPlayer(playerProfile, p, entitymanager.NextEID())
 	h.Server.GetPlayerRegistry().RegisterPlayer(player)

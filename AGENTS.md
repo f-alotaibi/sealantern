@@ -115,13 +115,24 @@ connection.
 Handshake, Status and Login handlers get the `*socket.Conn`. Play handlers
 get the `*connplayer.ConnectedPlayer`, looked up by the connection's UUID.
 
-**Login and join.** `LoginStartHandler` assigns the UUID (offline UUID, or
-from BungeeCord forwarding when `info_fowarding` is `bungee`), sends Login
-Success, then fires `PlayerPreLoginEvent` and `PlayerPreJoinEvent`. A
-subscriber **must** call `SetInstance` on the pre-join event or the player is
-kicked. It then fires `PermissionSetupEvent` and sends Join Game. Next it
+**Login and join.** The handshake accepts only next state 1 (status) or 2
+(login), and anything else closes the connection. `LoginStartHandler`
+checks the protocol version (47) and the username (1–16 of
+`[A-Za-z0-9_]`). It then assigns the UUID: an offline UUID, or the
+BungeeCord-forwarded one when `info_fowarding` is `bungee`. Next it fires
+`PlayerPreLoginEvent`, and a deny disconnects the client and stops the login.
+If the same UUID is already online, it kicks that session and waits for it
+to be cleaned up, as vanilla does. Only then does it send Set Compression
+and Login Success, and fire `PlayerPreJoinEvent`. A subscriber **must**
+call `SetInstance` on the pre-join event or the player is kicked. It then fires `PermissionSetupEvent` and sends Join Game. Next it
 fires `PlayerJoinEvent` and calls `GameInstance.JoinPlayer`, which teleports
 the player, sends chunks and spawns visible players.
+
+**Disconnecting.** `Conn.Disconnect` sends the disconnect packet for the
+current state and half-closes the socket. The read loop then discards
+anything the client still sends, waits up to a second for it to close, and
+runs the quit cleanup. After `Disconnect`, handlers no longer run for that
+connection.
 
 **Sending packets.** Build a clientbound struct and call
 `player.WritePacket(&packet.PacketPlayX{...})` (or `conn.WritePacket`). The

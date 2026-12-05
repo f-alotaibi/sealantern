@@ -210,7 +210,7 @@ func (c *Core) GetInstanceFromUUID(uuid uuid.UUID) *gameinstance.GameInstance {
 
 func (c *Core) readPacket(conn *socket.Conn) (protocol.PacketIn, error) {
 	id, pk, err := conn.ReadPacket()
-	if err != nil || pk == nil {
+	if err != nil || pk == nil || conn.Disconnected {
 		return pk, err
 	}
 	if config.LanternConfig.Logs && id != 0x03 {

@@ -17,11 +17,6 @@ These are real bugs in the current code. Fixes need a regression test.
    connection, tick and keepalive goroutines without a consistent locking
    model. Needs a deliberate design (see "Threading model" below), not
    scattered mutexes.
-3. **Leftover debug print.** `LoginStartHandler` (`handlers/handlers.go`)
-   calls `println(p.Protocol)` on a version mismatch. Use `slog`.
-4. **BungeeCord UUID parse errors are ignored.** In bungee mode,
-   `uuid.Parse(proxyData[2])` errors are dropped and the player gets a nil
-   UUID. They should be disconnected instead.
 
 ## Foundations (do these before big features)
 

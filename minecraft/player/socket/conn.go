@@ -9,6 +9,7 @@ import (
 	"net"
 	"reflect"
 	"sync"
+	"time"
 	"uuid"
 
 	"github.com/f-alotaibi/sealantern/config"
@@ -191,18 +192,31 @@ func (c *Conn) HandlePacket(id int, length int, reader *stream.ProtocolReader) (
 	return
 }
 
+// Disconnect sends message with the disconnect packet for the current
+// state (none before login) and closes the connection. Packets the client
+// sends afterwards are read and discarded until it closes its side, which
+// gives the message time to arrive.
 func (c *Conn) Disconnect(message component.IChatComponent) {
-	if c.State == types.LOGIN {
-		c.WritePacket(&packet.PacketLoginDisconnect{
-			Component: message,
-		})
-	} else {
-		c.WritePacket(&packet.PacketPlayDisconnect{
-			Component: message,
-		})
+	if c.Disconnected {
+		return
+	}
+	switch c.State {
+	case types.LOGIN:
+		c.WritePacket(&packet.PacketLoginDisconnect{Component: message})
+	case types.PLAY:
+		c.WritePacket(&packet.PacketPlayDisconnect{Component: message})
 	}
 	c.Disconnected = true
+	if tc, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		tc.CloseWrite()
+		c.Conn.SetReadDeadline(time.Now().Add(disconnectGrace))
+	} else {
+		c.Conn.Close()
+	}
 }
+
+// disconnectGrace is how long a disconnected client may keep its side open.
+const disconnectGrace = time.Second
 
 func (c *Conn) Active() bool {
 	return !c.Disconnected
