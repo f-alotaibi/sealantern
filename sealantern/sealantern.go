@@ -136,7 +136,6 @@ func (c *Core) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	var loops sync.WaitGroup
 	loops.Go(func() { c.keepAlive(ctx) })
-	loops.Go(func() { c.tick(ctx) })
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()
 
@@ -178,6 +177,10 @@ func (c *Core) shutdown() {
 			conn.Close()
 		}
 		<-done
+	}
+	// Instances stop last: quitting players run on their goroutines.
+	for _, instance := range c.instanceList() {
+		instance.Stop()
 	}
 }
 
@@ -287,23 +290,6 @@ func (c *Core) Command() *command.Manager {
 	return c.commandMgr
 }
 
-// "tick" is a wrong term, but whatever.
-// basically tells all instances to "tick", which basically load all chunks for players, for now
-func (c *Core) tick(ctx context.Context) {
-	t := time.NewTicker(500 * time.Millisecond) // 2 ticks / s
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		for _, instance := range c.instanceList() {
-			instance.Tick()
-		}
-	}
-}
-
 func (c *Core) keepAlive(ctx context.Context) {
 	r := rand.New(rand.NewSource(15768735131534))
 	keepalive := &packet.PacketPlayKeepAlive{}
@@ -348,14 +334,22 @@ func (c *Core) handleConnection(conn *socket.Conn, id int) {
 	if registeredPlayer != nil && registeredPlayer.Conn == conn {
 		c.playerRegistry.UnregisterPlayer(registeredPlayer)
 		if conn.State == types.PLAY {
-			c.Event().Fire(&events.PlayerQuitEvent{
-				Player: registeredPlayer,
-			})
-			for _, instance := range c.instanceList() {
-				instance.QuitPlayer(registeredPlayer)
+			quit := func() {
+				c.Event().Fire(&events.PlayerQuitEvent{
+					Player: registeredPlayer,
+				})
+				for _, instance := range c.instanceList() {
+					instance.QuitPlayer(registeredPlayer)
+				}
+				if registeredPlayer.Team() != nil {
+					registeredPlayer.Team().RemovePlayer(registeredPlayer.Username())
+				}
 			}
-			if registeredPlayer.Team() != nil {
-				registeredPlayer.Team().RemovePlayer(registeredPlayer.Username())
+			// Quit on the instance's goroutine, which owns the player.
+			if owner := registeredPlayer.Owner(); owner != nil {
+				owner.Sync(quit)
+			} else {
+				quit()
 			}
 		}
 	}
@@ -407,6 +401,7 @@ func (c *Core) AddGameInstance(name string, gameinstance *gameinstance.GameInsta
 	}
 
 	c.instances[name] = gameinstance
+	gameinstance.Start() // its goroutine runs the chunk tick and its players' packets
 	return nil
 }
 
@@ -457,57 +452,75 @@ func (c *Core) readPacket(conn *socket.Conn) (protocol.PacketIn, error) {
 	if c.cfg.Logs && id != 0x03 {
 		slog.Debug("packet in", "state", conn.State, "id", id, "type", reflect.TypeOf(pk), "packet", fmt.Sprint(pk))
 	}
+	// Play-state packets run on the goroutine of the player's instance,
+	// which owns the player's and the instance's state.
+	if conn.State == types.PLAY {
+		if p := c.playerRegistry.GetPlayerFromUUID(conn.UUID); p != nil && p.Conn == conn {
+			if owner := p.Owner(); owner != nil {
+				owner.Execute(func() { c.handlers.Execute(conn, pk, id, c.playerRegistry) })
+				return pk, nil
+			}
+		}
+	}
 	c.handlers.Execute(conn, pk, id, c.playerRegistry)
 	return pk, nil
 }
 
+// SwitchToInstance moves p to newInstance: it leaves its current instance
+// on that instance's goroutine, then joins newInstance on its goroutine,
+// where PlayerSwitchInstanceEvent fires. It returns at once; safe to call
+// from any goroutine.
 func (c *Core) SwitchToInstance(p *connplayer.ConnectedPlayer, newInstance *gameinstance.GameInstance) {
 	if p == nil {
 		return
 	}
 	instance := c.GetInstanceFromUUID(p.UUID())
-	if instance == newInstance {
+	if instance == nil || instance == newInstance {
 		return
 	}
-	if !instance.HasPlayerFromUUID(p.UUID()) {
-		return
-	}
-	instance.QuitPlayer(p)
-	entries := make([]types.PlayerListEntry, 0)
-	for oldInstancePlayers := range instance.Players.All() {
-		entries = append(entries, types.PlayerListEntry{
-			Profile: *oldInstancePlayers.Profile(),
+	instance.Execute(func() {
+		if !instance.HasPlayerFromUUID(p.UUID()) {
+			return
+		}
+		instance.QuitPlayer(p)
+		entries := make([]types.PlayerListEntry, 0)
+		for oldInstancePlayers := range instance.Players.All() {
+			entries = append(entries, types.PlayerListEntry{
+				Profile: *oldInstancePlayers.Profile(),
+			})
+		}
+		p.WritePacket(&packet.PacketPlayPlayerListItem{
+			Action:  types.PlayerListActionRemovePlayer,
+			Entries: entries,
 		})
-	}
-	p.WritePacket(&packet.PacketPlayPlayerListItem{
-		Action:  types.PlayerListActionRemovePlayer,
-		Entries: entries,
-	})
-	if instance.World.Dimension == newInstance.World.Dimension {
+		if instance.World.Dimension == newInstance.World.Dimension {
+			p.WritePacket(&packet.PacketPlayRespawn{
+				Dimension:  (instance.World.Dimension + 1) % 2,
+				Difficulty: instance.Difficulty,
+				Gamemode:   (instance.Gamemode + 1) % 3,
+				LevelType:  world.DEFAULT,
+			})
+		}
 		p.WritePacket(&packet.PacketPlayRespawn{
-			Dimension:  (instance.World.Dimension + 1) % 2,
+			Dimension:  newInstance.World.Dimension,
 			Difficulty: instance.Difficulty,
-			Gamemode:   (instance.Gamemode + 1) % 3,
+			Gamemode:   newInstance.Gamemode,
 			LevelType:  world.DEFAULT,
 		})
-	}
-	p.WritePacket(&packet.PacketPlayRespawn{
-		Dimension:  newInstance.World.Dimension,
-		Difficulty: instance.Difficulty,
-		Gamemode:   newInstance.Gamemode,
-		LevelType:  world.DEFAULT,
-	})
-	p.SetGamemode(newInstance.Gamemode)
-	p.WritePacket(&packet.PacketPlayServerDifficulty{
-		Difficulty: newInstance.Difficulty,
-	})
-	p.LockChunkView()
-	p.KnownChunkKeys = make(map[chunk.ChunkKey]bool)
-	p.UnlockChunkView()
-	newInstance.JoinPlayer(p)
-	c.Event().Fire(&events.PlayerSwitchInstanceEvent{
-		Player:          p,
-		CurrentInstance: newInstance,
+		p.SetGamemode(newInstance.Gamemode)
+		p.WritePacket(&packet.PacketPlayServerDifficulty{
+			Difficulty: newInstance.Difficulty,
+		})
+		p.LockChunkView()
+		p.KnownChunkKeys = make(map[chunk.ChunkKey]bool)
+		p.UnlockChunkView()
+		newInstance.Execute(func() {
+			newInstance.JoinPlayer(p)
+			c.Event().Fire(&events.PlayerSwitchInstanceEvent{
+				Player:          p,
+				CurrentInstance: newInstance,
+			})
+		})
 	})
 }
 

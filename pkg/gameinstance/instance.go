@@ -32,6 +32,7 @@ func (instance *GameInstance) JoinPlayer(p *connplayer.ConnectedPlayer) error {
 		return fmt.Errorf("player already joined this instance")
 	}
 	instance.Players.RegisterPlayer(p)
+	p.SetOwner(instance)
 	p.Teleport(instance.World.Spawn)
 	instance.World.SendChunksAroundPlayer(p)
 	entries := make([]types.PlayerListEntry, 0)
@@ -115,6 +116,9 @@ func (instance *GameInstance) QuitPlayer(p *connplayer.ConnectedPlayer) error {
 		return fmt.Errorf("player doesnt exist in this instance")
 	}
 	instance.Players.UnregisterPlayer(p)
+	if p.Owner() == connplayer.Owner(instance) {
+		p.SetOwner(nil)
+	}
 	entries := make([]types.PlayerListEntry, 0)
 	entries = append(entries, types.PlayerListEntry{
 		Profile: *p.Profile(),

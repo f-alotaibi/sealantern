@@ -192,13 +192,33 @@ bulk edits (see `examples/basic`). Block to chunk is always `x >> 4` and
 in-chunk is `x & 15`, never `/ 16` or `% 16`, which are wrong for negatives.
 Valid Y is `map_world.MinY..MaxY` (0..255).
 
-**Goroutines.** Two per connection (one reads and handles that player's
-packets, one writes its queue), one `tick` loop (every 500 ms, streams
-chunks), and one keepalive loop (every 5 s). There is deliberately no
-fixed game tick: see "Instance ownership" and "Time without a tick" in
-`docs/roadmap.md` for the planned model. Shared state (`Core.instances`, player registries, world
-maps, player fields) is **not** consistently synchronized. Don't add new
-unsynchronized shared state, and use `go test -race` when touching this area.
+**Threading model: instances own their state.** Each `GameInstance` has
+one goroutine (`pkg/gameinstance/executor.go`) that owns the instance's
+world, its players' game state and its NPCs. The server runs these on it:
+play-state packet handlers, `JoinPlayer`/`QuitPlayer` with the join and
+quit events, the 500 ms chunk tick, and `SwitchToInstance`. Event
+subscribers fired from those run there too, so they can touch instance and
+player state freely. Rules:
+
+- Code on any other goroutine (your timers, another instance, `main`) must
+  use `instance.Execute(fn)` (async) or `instance.Sync(fn)` (waits). Never
+  call `Sync` from the instance's own goroutine; it would wait for itself.
+- For delays and repeats use `instance.RunAfter(d, fn)` and
+  `RepeatEvery(d, fn)`, which run `fn` on the instance's goroutine. Don't
+  start goroutines that sleep and then touch game state.
+- Durations are timestamps, not counters: there is no fixed game tick (see
+  the bow charge in the block placement handler).
+- A player's owner is its instance (`p.Owner()`); it is set by
+  `JoinPlayer` and cleared by `QuitPlayer`.
+- Network I/O stays off the instance goroutine: each connection has a
+  reader goroutine (decodes, rate-limits, then hands play packets to the
+  instance) and a writer goroutine. `WritePacket` never blocks. The
+  keepalive loop only touches connections.
+
+A few interim locks from before this model remain (world map, chunk view,
+position, registries); they are harmless and can go once nothing outside
+an instance goroutine needs them. Run `go test -race` when touching any of
+this.
 
 ## Conventions
 

@@ -49,7 +49,7 @@ Gate is Apache-2.0, so no code is copied)**
 
 **Phase 4: Threading**
 
-10. Instance ownership, with time without a tick and a scheduler. This
+10. **Done.** Instance ownership, with time without a tick and a scheduler. This
     fixes known issue 1 and removes the interim locks.
 
 **Phase 5: Features** (see "Minestom-style features" below)
@@ -68,15 +68,14 @@ settles.
 
 Fixes need a regression test.
 
-1. **Data races on shared state.** There is no consistent threading model
-   yet. The fatal ones are fixed: world maps, the instance list and each
-   player's known-chunk set are locked, player registries use a lock plus
-   a snapshot, and player position goes through `Position`/`SetPosition`.
-   Other player fields (health, inventory, settings, metadata, team) are
-   still shared between connection, tick and keepalive goroutines without
-   synchronisation. These races are not fatal but can produce torn or
-   stale values. The proper fix is "Instance ownership" below, which also
-   lets the interim locks go.
+1. **Remaining shared state outside the ownership model.** Instance and
+   player game state is now owned by each instance's goroutine (see
+   AGENTS.md). Left over: `socket.Conn.State` is a plain field written by
+   the connection's goroutine during login and read by the keepalive loop;
+   the interim locks (world map, chunk view, position, registries) are
+   still in place and could be removed; and user code that touches game
+   state from its own goroutines must use `Execute`/`Sync`, which nothing
+   enforces.
 
 ## Foundations (do these before big features)
 
@@ -90,7 +89,7 @@ Fixes need a regression test.
 - **Lifecycle (done).** `Start(ctx) error` and `Serve(ctx, ln) error`:
   cancelling `ctx` closes the listener, disconnects everyone with "Server
   closed", waits up to 5 s and stops the background loops.
-- **Instance ownership (threading model).** Each instance gets one goroutine
+- **Instance ownership (threading model) (done).** Each instance gets one goroutine
   that owns its state: world, players in it, NPCs. Packet handlers and
   other goroutines send it work through a queue instead of changing state
   directly. It handles work **as soon as it arrives**, with no fixed rate
@@ -98,7 +97,7 @@ Fixes need a regression test.
   code; the world map mutex can then go. Network I/O stays on the
   per-connection reader and writer goroutines. Document the model in
   `AGENTS.md` once it lands.
-- **Time without a tick.** The 1.8 client runs its own 20 TPS loop and
+- **Time without a tick (done: timestamps, `RunAfter`, `RepeatEvery`).** The 1.8 client runs its own 20 TPS loop and
   doesn't need the server to tick. Durations (hit immunity, cooldowns,
   effects) are timestamps, e.g. `now - lastHurt < 500ms`, and protocol
   units given per tick (velocity, world time) are converted from elapsed

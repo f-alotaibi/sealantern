@@ -294,10 +294,15 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 		FieldOfView:  0.1,
 	})
 	player.SetGamemode(selectedInstance.Gamemode)
-	h.Server.Event().Fire(&events.PlayerJoinEvent{
-		Player: player,
+	// Join on the instance's goroutine, which owns its players' state; the
+	// join event's subscribers run there too.
+	var err error
+	selectedInstance.Sync(func() {
+		h.Server.Event().Fire(&events.PlayerJoinEvent{
+			Player: player,
+		})
+		err = selectedInstance.JoinPlayer(player)
 	})
-	err := selectedInstance.JoinPlayer(player)
 	if err != nil {
 		p.Disconnect(component.ChatMessage(err.Error()))
 		return
@@ -759,6 +764,10 @@ func (h *PlayPlayerDiggingHandler) Handle(p *connplayer.ConnectedPlayer, protoPa
 				Metadata: p.GetMetadata(),
 			}
 			if heldItem.Material == material.Bow {
+				if !p.BowDrawStart.IsZero() {
+					p.BowCharge = float32(min(1, time.Since(p.BowDrawStart).Seconds()))
+					p.BowDrawStart = time.Time{}
+				}
 				if p.PlayerInventory().HasItem(material.Arrow) {
 					shootEvent := &events.PlayerShootBowEvent{
 						Player:  p,
@@ -825,13 +834,10 @@ func (h *PlayBlockPlacementHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 			EntityID: p.ID(),
 			Metadata: p.GetMetadata(),
 		}
+		// Charge is measured from this moment when the arrow is shot
+		// (0 to 1 over a second), instead of by a goroutine counting up.
 		p.BowCharge = 0
-		go func() {
-			for p.BowCharge < 1 && p.IsBlocking() {
-				p.BowCharge += 0.10
-				time.Sleep(time.Millisecond * 100)
-			}
-		}()
+		p.BowDrawStart = time.Now()
 		metadataPacketPrepared := socket.Prepare(metadataPacket)
 		removeBlockingPacketPrepared := socket.Prepare(removeBlockingPacket)
 		for player := range instance.Players.All() {
@@ -839,26 +845,27 @@ func (h *PlayBlockPlacementHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 				player.WritePrepared(removeBlockingPacketPrepared)
 			}
 		}
-		// Send the blocking metadata a moment later with one goroutine,
-		// not one per player: a client spamming this action would
-		// otherwise start a goroutine for every other player each time.
-		go func() {
-			time.Sleep(50 * time.Millisecond)
+		// Send the blocking metadata a moment later, on the instance's
+		// goroutine (one task, not one goroutine per player).
+		instance.RunAfter(50*time.Millisecond, func() {
 			for player := range instance.Players.All() {
 				if player.UUID() != p.UUID() {
 					player.WritePrepared(metadataPacketPrepared)
 				}
 			}
-		}()
+		})
 	}
 	p.LastPlacementPacket = blockPlacementPacket
-	timer := time.NewTimer(time.Millisecond * 100) // 2 ticks
-	go func() {
-		<-timer.C
-		if p.LastPlacementPacket == blockPlacementPacket {
-			p.LastPlacementPacket = nil
-		}
-	}()
+	if owner := p.Owner(); owner != nil {
+		go func() { // forget it after 2 ticks, on the instance's goroutine
+			time.Sleep(100 * time.Millisecond)
+			owner.Execute(func() {
+				if p.LastPlacementPacket == blockPlacementPacket {
+					p.LastPlacementPacket = nil
+				}
+			})
+		}()
+	}
 	// TODO: Placaement
 	h.Server.Event().Fire(&events.PlayerInteractEvent{
 		Player:          p,
@@ -883,6 +890,7 @@ func (h *PlayHeldItemChangeHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 	}
 	p.SetBlocking(false)
 	p.BowCharge = 0
+	p.BowDrawStart = time.Time{}
 	h.Server.Event().Fire(slotChangeEvent)
 	if !slotChangeEvent.Allowed {
 		p.WritePacket(&packet.PacketPlayHeldItemChange{

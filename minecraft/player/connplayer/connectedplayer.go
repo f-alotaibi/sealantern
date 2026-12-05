@@ -2,6 +2,8 @@ package connplayer
 
 import (
 	"sync"
+	"sync/atomic"
+	"time"
 	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/player/clientsettings"
@@ -43,6 +45,8 @@ type ConnectedPlayer struct {
 	gamemode            types.Gamemode
 	metadata            metadata.MetadataMap
 	BowCharge           float32
+	BowDrawStart        time.Time // when the bow or block started; see the block placement handler
+	owner               atomic.Pointer[ownerRef]
 }
 
 func NewconnPlayer(profile *profile.PlayerProfile, conn *socket.Conn, eid int32) *ConnectedPlayer {
@@ -155,6 +159,33 @@ func (p *ConnectedPlayer) GetEyePosition() world.Position {
 		})
 	}
 	return pos
+}
+
+// Owner runs work on the goroutine that owns this player's game state: its
+// instance (gameinstance.GameInstance implements it).
+type Owner interface {
+	Execute(fn func())
+	Sync(fn func())
+}
+
+type ownerRef struct{ o Owner }
+
+// SetOwner records the instance that now owns the player; nil when the
+// player is in none. GameInstance.JoinPlayer and QuitPlayer call it.
+func (p *ConnectedPlayer) SetOwner(o Owner) {
+	if o == nil {
+		p.owner.Store(nil)
+		return
+	}
+	p.owner.Store(&ownerRef{o})
+}
+
+// Owner returns the instance that owns the player, or nil.
+func (p *ConnectedPlayer) Owner() Owner {
+	if r := p.owner.Load(); r != nil {
+		return r.o
+	}
+	return nil
 }
 
 // LockChunkView locks the player's set of known chunks. Chunks are sent

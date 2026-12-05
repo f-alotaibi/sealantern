@@ -461,3 +461,29 @@ func TestTwoServersInOneProcess(t *testing.T) {
 		t.Fatalf("plain server's players: %d; want only Bob", len(names))
 	}
 }
+
+// Player state must be owned by the instance's goroutine. Here a client
+// keeps changing its view distance (written by its packet handler) while
+// the chunk tick reads it to stream chunks. Under -race this fails if the
+// two run on different goroutines without synchronisation. (Skin parts
+// stay the same so the handler sends nothing, which would otherwise order
+// the accesses by accident through the connection's lock.)
+func TestPlayerStateOwnedByInstance(t *testing.T) {
+	_, addr := testServer(t)
+	cl := dial(t, addr)
+	cl.login("Settler")
+	cl.until(0x01)
+	go func() { // drain so the client doesn't stall the server
+		for {
+			if _, _, err := cl.next(); err != nil {
+				return
+			}
+		}
+	}()
+	deadline := time.Now().Add(1600 * time.Millisecond) // a few 500 ms ticks
+	for i := 0; time.Now().Before(deadline); i++ {
+		settings := append(str("en_US"), byte(2+i%6), 0, 1, 0x7f) // view distance, chat mode, colours, skin parts
+		cl.send(frame(0x15, settings))
+		time.Sleep(5 * time.Millisecond)
+	}
+}
