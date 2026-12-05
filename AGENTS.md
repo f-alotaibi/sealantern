@@ -33,7 +33,8 @@ conventions in new code. Don't mass-rewrite old code unless that's the task.
 ## Commands
 
 ```sh
-make check   # gofmt check, go vet, go fix -diff, go test -race: CI runs this
+make check   # gofmt check, go vet, go fix -diff, staticcheck, go test -race: CI runs this
+make vuln    # govulncheck (needs network); CI runs it on every push
 make smoke   # run examples/basic (compression off, then on) against tools/probe, normal and -hostile
 make run     # run the example server on :25565 (reads ./config.json)
 make fmt     # gofmt -w .

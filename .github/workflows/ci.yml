@@ -14,4 +14,5 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make check
+      - run: make vuln
       - run: make smoke

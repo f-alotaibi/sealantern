@@ -4,6 +4,65 @@ Direction: a Minestom-style library for 1.8.x (protocol 47) in Go. See
 `AGENTS.md` for the principles. Items are roughly in priority order within
 each section. Each one should be its own PR with tests.
 
+## Next steps (in order)
+
+Work through these in order; each step unblocks or protects the next. The
+sections below describe the items in detail. Every step is its own branch
+with tests, and `-hostile` probe cases for anything a client can abuse.
+
+**Phase 0: Housekeeping**
+1. Push `main` and confirm the GitHub Actions run is green (it hasn't
+   been checked since the first push).
+
+**Phase 1: Abuse protection (ideas from minekube/Gate, reimplemented:
+Gate is Apache-2.0, so no code is copied)**
+
+2. Group IPv6 addresses by /64 (and consider /24 for IPv4) in the per-IP
+   connection limit. One IPv6 user usually controls a /64, which bypasses
+   an exact-address limit.
+3. Per-connection packet rate limit (Gate's default: 500 packets/s over a
+   7 s window; disconnect when exceeded), together with `socket.Prepare` in
+   the handlers' broadcast loops. Many client packets (arm swing, entity
+   actions) are rebroadcast to every player, so a flood is amplified by the
+   player count.
+4. Connection and login rate quotas per address range (Gate's defaults:
+   5 connections/s with a burst of 10, and 0.4 logins/s with a burst of 3).
+   This stops connect/leave churn and login floods; a join costs 2–6 ms of
+   CPU for chunks.
+
+**Phase 2: Small robustness and performance items**
+
+5. Recover panics in packet encoding (today a panic in a broadcast drops
+   the sender's connection), log at debug level when a decoder leaves
+   bytes unread, and reuse one zlib reader per connection for
+   decompression.
+6. A shared pool for large buffers, only if a join-wave benchmark shows
+   garbage-collection cost.
+
+**Phase 3: Foundations** (see "Foundations" below)
+
+7. Server options instead of globals.
+8. Lifecycle: `Start(ctx)` / `Shutdown(ctx)`.
+9. Integration tests in `go test`, reusing the probe's normal and
+   `-hostile` flows. They are the safety net for Phase 4.
+
+**Phase 4: Threading**
+
+10. Instance ownership, with time without a tick and a scheduler. This
+    fixes known issue 1 and removes the interim locks.
+
+**Phase 5: Features** (see "Minestom-style features" below)
+
+11. The entity model, with tracking by view distance (also the biggest
+    remaining performance win).
+12. The event tree.
+13. Commands, then inventories and block handlers.
+14. Instance types and chunk generators, with the compressed-chunk cache.
+15. Online mode with encryption.
+
+Tagged releases and a `CHANGELOG.md` start after Phase 4, when the API
+settles.
+
 ## Known issues
 
 Fixes need a regression test.
@@ -115,8 +174,9 @@ is the system calls that actually send the data.
 - Confirm the GitHub Actions workflow passes. It hasn't been checked since
   the first push, and `gh` isn't installed locally.
 - Grow test coverage around packet round-trips and handlers.
-- `govulncheck` and `staticcheck` in CI once they support the Go version
-  in `go.mod`.
+- Bump the pinned `staticcheck` and `govulncheck` versions in the
+  `Makefile` from time to time. Both run in CI: staticcheck as part of
+  `make check`, govulncheck as `make vuln`.
 - Tagged releases and a `CHANGELOG.md` once the API settles.
 
 ## Done
