@@ -3,6 +3,7 @@ package stream
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"math"
 	"uuid"
 
@@ -201,11 +202,17 @@ func (w *ProtocolWriter) WriteMetadata(entries metadata.MetadataMap) (err error)
 				}
 			}
 		case metadata.MetadataTypeFloat:
-			{
-				err = w.WriteFloat64(value.(float64))
-				if err != nil {
-					return
-				}
+			// 1.8 metadata floats are 4 bytes; accept float64 values too.
+			switch v := value.(type) {
+			case float32:
+				err = w.WriteFloat32(v)
+			case float64:
+				err = w.WriteFloat32(float32(v))
+			default:
+				err = fmt.Errorf("metadata index %d: float value has type %T", indexId, value)
+			}
+			if err != nil {
+				return
 			}
 		case metadata.MetadataTypeString:
 			{
@@ -218,14 +225,10 @@ func (w *ProtocolWriter) WriteMetadata(entries metadata.MetadataMap) (err error)
 			{
 				// Write slot
 			}
-		case metadata.MetadataTypeVector:
-			{
-				// Write vector
-			}
-		case metadata.MetadataTypeEulerAngle:
-			{
-				// Write euler angle
-			}
+		case metadata.MetadataTypeVector, metadata.MetadataTypeEulerAngle:
+			// Not implemented yet: fail rather than write a header without
+			// data, which would corrupt the rest of the packet.
+			return fmt.Errorf("metadata index %d: type %d is not supported yet", indexId, indexType)
 		}
 	}
 	err = w.WriteByte(127)

@@ -9,6 +9,7 @@ import (
 	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/world"
+	"github.com/f-alotaibi/sealantern/minecraft/world/metadata"
 	"github.com/f-alotaibi/sealantern/pkg/nbt"
 )
 
@@ -153,5 +154,28 @@ func TestWriterHelpersDoNotAllocate(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Errorf("writer helpers allocate %.0f times per run, want 0", allocs)
+	}
+}
+
+// In 1.8, metadata type 3 (Float) is a 4-byte float; writing 8 bytes
+// corrupts every entry after it.
+func TestWriteMetadataFloatIsFourBytes(t *testing.T) {
+	for _, v := range []any{float32(20), float64(20)} {
+		var w ProtocolWriter
+		must(t, w.WriteMetadata(metadata.MetadataMap{metadata.MetadataHealth: v}))
+		want := []byte{3<<5 | 6, 0x41, 0xa0, 0x00, 0x00, 0x7f} // header, 20.0f, end
+		if !bytes.Equal(w.Bytes(), want) {
+			t.Errorf("%T: got % x, want % x", v, w.Bytes(), want)
+		}
+	}
+}
+
+// Types the writer doesn't implement yet must fail instead of writing an
+// entry header with no data, which corrupts the rest of the packet.
+func TestWriteMetadataUnsupportedTypeFails(t *testing.T) {
+	idx := metadata.MetadataIndex{Index: 2, Type: metadata.MetadataTypeEulerAngle}
+	var w ProtocolWriter
+	if err := w.WriteMetadata(metadata.MetadataMap{idx: [3]float32{}}); err == nil {
+		t.Errorf("unsupported metadata type written as % x", w.Bytes())
 	}
 }
