@@ -3,11 +3,13 @@ package stream
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"math"
 	"testing"
 	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/world"
+	"github.com/f-alotaibi/sealantern/pkg/nbt"
 )
 
 func reader(b []byte) *ProtocolReader {
@@ -118,5 +120,18 @@ func TestBlockPositionSignExtension(t *testing.T) {
 		if err != nil || got != pos {
 			t.Errorf("round trip %+v = %+v, %v", pos, got, err)
 		}
+	}
+}
+
+// Item NBT comes from clients, so it must be decoded with a memory budget:
+// a list of empty compounds is 1 byte each on the wire but a map each in memory.
+func TestReadNBTCompoundIsBudgeted(t *testing.T) {
+	n := 1 << 20
+	in := []byte{byte(nbt.TypeCompound), 0, 0, byte(nbt.TypeList), 0, 1, 'l', byte(nbt.TypeCompound),
+		byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}
+	in = append(in, make([]byte, n)...) // n empty compounds (TAG_End each)
+	in = append(in, 0)
+	if _, err := reader(in).ReadNBTCompound(); !errors.Is(err, nbt.ErrTooLarge) {
+		t.Fatalf("got %v, want nbt.ErrTooLarge", err)
 	}
 }

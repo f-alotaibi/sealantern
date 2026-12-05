@@ -222,6 +222,17 @@ func runHostile() {
 			}
 			c.raw(append(varint(3), frame...)) // declares 3 bytes, sends more
 		}},
+		{"item NBT that expands far beyond its size", func(c *client) {
+			login(c, "Hostile")
+			// Creative Inventory Action into slot 36 with an item whose NBT is
+			// a list of 1M empty compounds: 1 MiB on the wire, ~130 MiB if
+			// decoded without a budget.
+			n := 1 << 20
+			data := []byte{0, 36, 0, 1, 1, 0, 0} // slot, item id 1, count 1, damage 0
+			data = append(data, 10, 0, 0, 9, 0, 1, 'l', 10, byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+			data = append(data, make([]byte, n+1)...) // n TAG_Ends, then the root's TAG_End
+			c.send(0x10, data)
+		}},
 	}
 	for _, a := range attacks {
 		c := dial()

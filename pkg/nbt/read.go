@@ -21,9 +21,19 @@ var (
 )
 
 // Read reads one named tag (uncompressed) from r. A root TAG_End is
-// returned as a nil Tag with no error.
+// returned as a nil Tag with no error. Use ReadLimited for untrusted input.
 func Read(r io.Reader) (name string, tag Tag, err error) {
-	d := decoder{r: r}
+	return ReadLimited(r, math.MaxInt64)
+}
+
+// ReadLimited is Read with a memory budget: every tag is charged an
+// estimate of the memory it will take before it is allocated, and decoding
+// stops with ErrTooLarge once budget bytes are used. This bounds memory for
+// untrusted input, where a tag can be far bigger in memory than on the
+// wire (an empty compound is 1 byte but allocates a map). Vanilla charges
+// network NBT the same way.
+func ReadLimited(r io.Reader, budget int64) (name string, tag Tag, err error) {
+	d := decoder{r: r, budget: budget}
 	t, err := d.u8()
 	if err != nil {
 		return "", nil, err
@@ -49,8 +59,26 @@ func ReadCompressed(r io.Reader) (name string, tag Tag, err error) {
 }
 
 type decoder struct {
-	r   io.Reader
-	buf [8]byte
+	r      io.Reader
+	buf    [8]byte
+	budget int64 // estimated bytes still allowed
+}
+
+// Estimated memory costs, rounded up from what the Go runtime allocates.
+const (
+	costTag      = 32 // interface slot and boxed value
+	costCompound = 64 // map header
+	costEntry    = 48 // map entry: key header and value
+	costElement  = 32 // list slot, with room for slice growth
+)
+
+func (d *decoder) charge(n int64) error {
+	if n > d.budget {
+		d.budget = 0
+		return ErrTooLarge
+	}
+	d.budget -= n
+	return nil
 }
 
 func (d *decoder) read(n int) ([]byte, error) {
@@ -123,11 +151,17 @@ func (d *decoder) str() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := d.charge(int64(n)); err != nil {
+		return "", err
+	}
 	b, err := d.bytes(int(n))
 	return string(b), err
 }
 
 func (d *decoder) payload(t Type, depth int) (Tag, error) {
+	if err := d.charge(costTag); err != nil {
+		return nil, err
+	}
 	switch t {
 	case TypeByte:
 		v, err := d.u8()
@@ -155,6 +189,9 @@ func (d *decoder) payload(t Type, depth int) (Tag, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := d.charge(2 * int64(n)); err != nil {
+			return nil, err
+		}
 		b, err := d.bytes(n)
 		if err != nil {
 			return nil, err
@@ -169,6 +206,9 @@ func (d *decoder) payload(t Type, depth int) (Tag, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := d.charge(2 * 4 * int64(n)); err != nil {
+			return nil, err
+		}
 		b, err := d.bytes(n * 4)
 		if err != nil {
 			return nil, err
@@ -181,6 +221,9 @@ func (d *decoder) payload(t Type, depth int) (Tag, error) {
 	case TypeLongArray:
 		n, err := d.length()
 		if err != nil {
+			return nil, err
+		}
+		if err := d.charge(2 * 8 * int64(n)); err != nil {
 			return nil, err
 		}
 		b, err := d.bytes(n * 8)
@@ -212,6 +255,9 @@ func (d *decoder) payload(t Type, depth int) (Tag, error) {
 		}
 		out := make(List, 0, min(n, 1024))
 		for range n {
+			if err := d.charge(costElement); err != nil {
+				return nil, err
+			}
 			e, err := d.payload(Type(et), depth+1)
 			if err != nil {
 				return nil, err
@@ -223,6 +269,9 @@ func (d *decoder) payload(t Type, depth int) (Tag, error) {
 		if depth >= maxDepth {
 			return nil, ErrTooDeep
 		}
+		if err := d.charge(costCompound); err != nil {
+			return nil, err
+		}
 		out := Compound{}
 		for {
 			et, err := d.u8()
@@ -231,6 +280,9 @@ func (d *decoder) payload(t Type, depth int) (Tag, error) {
 			}
 			if Type(et) == TypeEnd {
 				return out, nil
+			}
+			if err := d.charge(costEntry); err != nil {
+				return nil, err
 			}
 			name, err := d.str()
 			if err != nil {

@@ -17,6 +17,9 @@ const (
 	// MaxStringBytes is the longest protocol string: 32767 UTF-16 units,
 	// each at most 4 bytes of UTF-8.
 	MaxStringBytes = 32767 * 4
+	// MaxNBTBytes is the estimated memory one NBT tag from a client may
+	// decode into (see nbt.ReadLimited).
+	MaxNBTBytes = 2 << 20
 )
 
 // DecodeVarInt reads a Minecraft VarInt (at most 5 bytes, 32-bit two's

@@ -132,7 +132,7 @@ func (r *ProtocolReader) ReadByteArray(length int) (data []byte, err error) {
 }
 
 func (r *ProtocolReader) ReadNBTCompound() (tag nbt.Compound, err error) {
-	_, nbtTag, err := nbt.Read(r)
+	_, nbtTag, err := nbt.ReadLimited(r, MaxNBTBytes)
 	if err != nil || nbtTag == nil {
 		return nil, err
 	}

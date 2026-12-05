@@ -179,7 +179,8 @@ unsynchronized shared state, and use `go test -race` when touching this area.
   length or coordinate without bounds checks. Frames are capped
   (`stream.MaxPacketLength`, `MaxDataLength`, `MaxStringBytes`), but a
   decoder must still check any count it reads before allocating or looping
-  on it. A panic only drops the one connection, but it is still a bug. See
+  on it. Cap what input *expands into*, not just its size on the wire:
+  client NBT goes through `nbt.ReadLimited` with `stream.MaxNBTBytes`. A panic only drops the one connection, but it is still a bug. See
   `pkg/nbt/read.go`, `stream.ReadFrame` and `Map.GetBlock` for the
   expected style.
 - **Packets** follow the existing shape: a struct with exported fields,

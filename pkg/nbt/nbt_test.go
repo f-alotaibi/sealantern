@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -127,5 +129,63 @@ func TestHostileInput(t *testing.T) {
 	}
 	if _, _, err := Read(&deep); !errors.Is(err, ErrTooDeep) {
 		t.Errorf("deep: got %v, want ErrTooDeep", err)
+	}
+}
+
+// listOf builds a root compound holding one list of n elements, each
+// encoded as the given payload bytes.
+func listOf(elem Type, n int, each []byte) []byte {
+	var b bytes.Buffer
+	b.Write([]byte{byte(TypeCompound), 0, 0})
+	b.Write([]byte{byte(TypeList), 0, 1, 'l'})
+	b.WriteByte(byte(elem))
+	b.Write([]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
+	for range n {
+		b.Write(each)
+	}
+	b.WriteByte(0)
+	return b.Bytes()
+}
+
+// Tags that are tiny on the wire but expensive in memory (an empty compound
+// is 1 byte but allocates a map) must be charged against the budget, so a
+// 2 MiB packet cannot make the server allocate hundreds of MiB.
+func TestReadLimitedBoundsMemory(t *testing.T) {
+	const budget = 2 << 20
+	cases := map[string][]byte{
+		"empty compounds": listOf(TypeCompound, 2<<20, []byte{0}),
+		"empty lists":     listOf(TypeList, (2<<20)/5, []byte{0, 0, 0, 0, 0}),
+		"bytes":           listOf(TypeByte, 2<<20, []byte{7}),
+	}
+	for name, in := range cases {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		_, _, err := ReadLimited(bytes.NewReader(in), budget)
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%s: got err %v, want ErrTooLarge", name, err)
+		}
+		if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 4*budget {
+			t.Errorf("%s: allocated %d MiB for a %d MiB budget", name, alloc>>20, budget>>20)
+		}
+	}
+}
+
+// Realistic item NBT (a written book with long pages) fits the budget.
+func TestReadLimitedAcceptsRealisticItems(t *testing.T) {
+	pages := make(List, 50)
+	for i := range pages {
+		pages[i] = String(strings.Repeat("x", 256))
+	}
+	book := Compound{"title": String("t"), "author": String("a"), "pages": pages,
+		"display": Compound{"Name": String("Book"), "Lore": List{String("one"), String("two")}}}
+	var buf bytes.Buffer
+	if err := Write(&buf, "", book); err != nil {
+		t.Fatal(err)
+	}
+	_, tag, err := ReadLimited(&buf, 2<<20)
+	if err != nil || !reflect.DeepEqual(tag, book) {
+		t.Fatalf("got %v, %v", tag, err)
 	}
 }
