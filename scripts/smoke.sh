@@ -24,7 +24,11 @@ run() {
 		  "enable_compression": $compression,
 		  "compression_threshold": 64,
 		  "compression_level": -1,
-		  "info_fowarding": "offline"
+		  "info_fowarding": "offline",
+		  "connections_per_second": 1000,
+		  "connection_burst": 1000,
+		  "logins_per_second": 1000,
+		  "login_burst": 1000
 		}
 	EOF
 	(cd "$dir" && exec "$work/basic" >server.log 2>&1) &

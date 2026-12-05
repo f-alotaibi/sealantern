@@ -47,6 +47,8 @@ Connect with a 1.8.x client to `localhost`. Settings are read from
 | `info_fowarding` | `offline`, `bungee` (BungeeCord IP forwarding) or `bungeeguard` (forwarding protected by a secret token) |
 | `bungeeguard_tokens` | tokens accepted in `bungeeguard` mode; list several to rotate them |
 | `max_packets_per_second` | packets a client may send per second, averaged over 7 s, before it is disconnected (default 500, `0` = unlimited) |
+| `connections_per_second`, `connection_burst` | how fast one IPv4 address or IPv6 /64 may open connections (token bucket; defaults 5/s, burst 10; `0` = unlimited) |
+| `logins_per_second`, `login_burst` | the same for login attempts (defaults 0.4/s, burst 3) |
 | `trusted_proxies` | proxy IPs or CIDR ranges; exempt from the per-IP limit, and in proxy modes the only addresses allowed to connect |
 | `max_connections` | open connections allowed in total (default 1000, `0` = unlimited) |
 | `max_connections_per_ip` | open connections allowed from one IPv4 address or IPv6 /64 network (default 8, `0` = unlimited); not applied in proxy modes, where every player has the proxy's IP |

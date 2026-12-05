@@ -438,3 +438,41 @@ func TestPacketFloodDisconnects(t *testing.T) {
 	}
 	waitFor(t, func() bool { return len(c.GetPlayerRegistry().GetPlayers()) == 0 }, "flooder still registered")
 }
+
+func TestConnectionRateQuota(t *testing.T) {
+	withConfig(t, func(c *config.Config) { c.ConnectionsPerSecond, c.ConnectionBurst = 0.1, 2 })
+	_, addr := testServer(t)
+	dial(t, addr)
+	dial(t, addr)
+	if third := dial(t, addr); !rejected(third) {
+		t.Fatal("connection beyond the burst was accepted")
+	}
+}
+
+func TestLoginRateQuota(t *testing.T) {
+	withConfig(t, func(c *config.Config) { c.LoginsPerSecond, c.LoginBurst = 0.1, 1 })
+	_, addr := testServer(t)
+	first := dial(t, addr)
+	first.login("First")
+	first.until(0x01)
+	second := dial(t, addr)
+	second.login("Second")
+	id, data, err := second.next()
+	if err != nil || id != 0x00 || !bytes.Contains(data, []byte("Too many logins")) {
+		t.Fatalf("second login: id=%#x data=%q err=%v; want a login disconnect", id, data, err)
+	}
+}
+
+// Behind a proxy without trusted_proxies, every player has the proxy's
+// address, so the per-address quotas cannot apply.
+func TestRateQuotasIgnoredBehindProxy(t *testing.T) {
+	withConfig(t, func(c *config.Config) {
+		c.InfoFowarding = config.InfoFowardingBungeeMode
+		c.ConnectionsPerSecond, c.ConnectionBurst = 0.1, 1
+	})
+	_, addr := testServer(t)
+	dial(t, addr)
+	if second := dial(t, addr); rejected(second) {
+		t.Fatal("connection rate quota applied to a proxy")
+	}
+}

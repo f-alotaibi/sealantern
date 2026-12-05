@@ -45,6 +45,8 @@ type Core struct {
 	commandMgr     *command.Manager
 	eventMgr       event.Manager
 	limits         connLimiter
+	connQuota      quota          // new connections per address
+	loginQuota     quota          // login attempts per address
 	conns          sync.WaitGroup // connections being served
 }
 
@@ -94,18 +96,20 @@ func (c *Core) Start() {
 // costs almost nothing once a limit is reached.
 func (c *Core) acceptConn(conn net.Conn, id int) {
 	cfg := &config.LanternConfig
-	ip, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
-	addr, _ := netip.ParseAddr(ip)
+	addr := remoteAddr(conn)
 	proxied := cfg.InfoFowarding != config.InfoFowardingOfflineMode && cfg.InfoFowarding != ""
-	trusted := cfg.IsTrustedProxy(addr)
-	if proxied && len(cfg.TrustedProxies) > 0 && !trusted {
+	if proxied && len(cfg.TrustedProxies) > 0 && !cfg.IsTrustedProxy(addr) {
 		slog.Debug("refusing connection: not a trusted proxy", "remote", conn.RemoteAddr().String())
 		conn.Close()
 		return
 	}
 	perIP := cfg.MaxConnectionsPerIP
-	if trusted || (proxied && len(cfg.TrustedProxies) == 0) {
-		perIP = 0 // a proxy carries many players from one address
+	if exemptFromAddressLimits(addr) {
+		perIP = 0
+	} else if !c.connQuota.allow(limitKey(addr), time.Now(), cfg.ConnectionsPerSecond, cfg.ConnectionBurst) {
+		slog.Debug("refusing connection: connection rate quota", "remote", conn.RemoteAddr().String())
+		conn.Close()
+		return
 	}
 	release, ok := c.limits.acquire(limitKey(addr), cfg.MaxConnections, perIP)
 	if !ok {
@@ -320,6 +324,15 @@ func (c *Core) readPacket(conn *socket.Conn) (protocol.PacketIn, error) {
 	if pk == nil {
 		return nil, nil
 	}
+	if _, ok := pk.(*packet.PacketLoginStart); ok {
+		addr := remoteAddr(conn)
+		if !exemptFromAddressLimits(addr) && !c.loginQuota.allow(limitKey(addr), time.Now(),
+			config.LanternConfig.LoginsPerSecond, config.LanternConfig.LoginBurst) {
+			slog.Info("refusing login: login rate quota", "remote", conn.RemoteAddr().String())
+			conn.Disconnect(component.ChatMessage("Too many logins from your address, try again later"))
+			return nil, nil
+		}
+	}
 	if config.LanternConfig.Logs && id != 0x03 {
 		slog.Debug("packet in", "state", conn.State, "id", id, "type", reflect.TypeOf(pk), "packet", fmt.Sprint(pk))
 	}
@@ -375,6 +388,25 @@ func (c *Core) SwitchToInstance(p *connplayer.ConnectedPlayer, newInstance *game
 		Player:          p,
 		CurrentInstance: newInstance,
 	})
+}
+
+func remoteAddr(conn net.Conn) netip.Addr {
+	host, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
+	addr, _ := netip.ParseAddr(host)
+	return addr
+}
+
+// exemptFromAddressLimits reports whether the per-address limits (per-IP
+// connections, connection and login quotas) skip addr: a trusted proxy,
+// or anyone in a proxy mode without trusted_proxies, since then every
+// player shares the proxy's address.
+func exemptFromAddressLimits(addr netip.Addr) bool {
+	cfg := &config.LanternConfig
+	if cfg.IsTrustedProxy(addr) {
+		return true
+	}
+	proxied := cfg.InfoFowarding != config.InfoFowardingOfflineMode && cfg.InfoFowarding != ""
+	return proxied && len(cfg.TrustedProxies) == 0
 }
 
 // limitKey is what the per-IP limit counts: the exact address for IPv4,

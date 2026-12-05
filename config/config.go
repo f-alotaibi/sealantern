@@ -36,6 +36,16 @@ type Config struct {
 	// Many client packets are rebroadcast to every player, so a flood
 	// would otherwise be multiplied by the player count.
 	MaxPacketsPerSecond int `json:"max_packets_per_second"`
+
+	// ConnectionsPerSecond and ConnectionBurst limit how fast new
+	// connections may be opened from one IPv4 address or IPv6 /64
+	// (token bucket). LoginsPerSecond and LoginBurst do the same for login
+	// attempts, which cost much more (a join sends chunks). A rate of 0 is
+	// unlimited. Like the per-IP limit, they don't apply to proxies.
+	ConnectionsPerSecond float64 `json:"connections_per_second"`
+	ConnectionBurst      int     `json:"connection_burst"`
+	LoginsPerSecond      float64 `json:"logins_per_second"`
+	LoginBurst           int     `json:"login_burst"`
 }
 
 // DefaultMaxPacketsPerSecond leaves a vanilla client (about 20-40 packets
@@ -79,6 +89,11 @@ func Default() Config {
 		MaxConnections:      DefaultMaxConnections,
 		MaxConnectionsPerIP: DefaultMaxConnectionsPerIP,
 		MaxPacketsPerSecond: DefaultMaxPacketsPerSecond,
+		// Same defaults as minekube/Gate.
+		ConnectionsPerSecond: 5,
+		ConnectionBurst:      10,
+		LoginsPerSecond:      0.4,
+		LoginBurst:           3,
 	}
 }
 
@@ -109,6 +124,12 @@ func (c Config) validate() error {
 		if _, err := parsePrefix(s); err != nil {
 			return fmt.Errorf("trusted_proxies: %q is not an IP or CIDR range", s)
 		}
+	}
+	if c.ConnectionsPerSecond < 0 || c.LoginsPerSecond < 0 || c.ConnectionBurst < 0 || c.LoginBurst < 0 {
+		return errors.New("rate quotas must be 0 (unlimited) or positive")
+	}
+	if (c.ConnectionsPerSecond > 0 && c.ConnectionBurst < 1) || (c.LoginsPerSecond > 0 && c.LoginBurst < 1) {
+		return errors.New("a rate quota needs a burst of at least 1")
 	}
 	if c.MaxConnections < 0 || c.MaxConnectionsPerIP < 0 || c.MaxPacketsPerSecond < 0 {
 		return errors.New("connection limits must be 0 (unlimited) or positive")

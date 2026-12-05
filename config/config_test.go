@@ -71,3 +71,18 @@ func TestPacketRateLimitConfig(t *testing.T) {
 		t.Error("negative packet limit accepted")
 	}
 }
+
+func TestRateQuotaConfig(t *testing.T) {
+	c, err := Parse([]byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ConnectionsPerSecond != 5 || c.ConnectionBurst != 10 || c.LoginsPerSecond != 0.4 || c.LoginBurst != 3 {
+		t.Errorf("defaults = %v/%d, %v/%d", c.ConnectionsPerSecond, c.ConnectionBurst, c.LoginsPerSecond, c.LoginBurst)
+	}
+	for _, in := range []string{`{"connections_per_second": -1}`, `{"login_burst": -1}`, `{"logins_per_second": 1, "login_burst": 0}`} {
+		if _, err := Parse([]byte(in)); err == nil {
+			t.Errorf("%s accepted", in)
+		}
+	}
+}

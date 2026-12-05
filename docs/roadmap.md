@@ -11,8 +11,7 @@ sections below describe the items in detail. Every step is its own branch
 with tests, and `-hostile` probe cases for anything a client can abuse.
 
 **Phase 0: Housekeeping**
-1. Push `main` and confirm the GitHub Actions run is green (it hasn't
-   been checked since the first push).
+1. **Done.** Push `main` and confirm the GitHub Actions run is green.
 
 **Phase 1: Abuse protection (ideas from minekube/Gate, reimplemented:
 Gate is Apache-2.0, so no code is copied)**
@@ -25,7 +24,7 @@ Gate is Apache-2.0, so no code is copied)**
    the handlers' broadcast loops. Many client packets (arm swing, entity
    actions) are rebroadcast to every player, so a flood is amplified by the
    player count.
-4. Connection and login rate quotas per address range (Gate's defaults:
+4. **Done** (`connections_per_second`, `logins_per_second`). Connection and login rate quotas per address range (Gate's defaults:
    5 connections/s with a burst of 10, and 0.4 logins/s with a burst of 3).
    This stops connect/leave churn and login floods; a join costs 2–6 ms of
    CPU for chunks.
