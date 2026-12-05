@@ -1,14 +1,18 @@
 package socket
 
 import (
+	"bufio"
 	"bytes"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/pkg/nbt"
 )
 
 func init() { packet.InitRegistry() }
@@ -78,5 +82,161 @@ func TestReadPacketIgnoresTrailingBytes(t *testing.T) {
 		if ping := pk.(*packet.PacketStatusPing); ping.Time != want {
 			t.Fatalf("ping %d: got %d", want, ping.Time)
 		}
+	}
+}
+
+func TestIdleConnectionTimesOut(t *testing.T) {
+	defer setTimeouts(100*time.Millisecond, time.Second)()
+	c, _ := pipe(t)
+	start := time.Now()
+	if _, _, err := c.ReadPacket(); err == nil {
+		t.Fatal("expected a timeout error")
+	}
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("timed out after %v, want about 100ms", waited)
+	}
+}
+
+func setTimeouts(read, write time.Duration) func() {
+	oldRead, oldWrite := readTimeout, writeTimeout
+	readTimeout, writeTimeout = read, write
+	return func() { readTimeout, writeTimeout = oldRead, oldWrite }
+}
+
+// The client side of a net.Pipe never reads, so every write would block.
+func TestWritePacketDoesNotBlockOnSlowClient(t *testing.T) {
+	server, client := net.Pipe()
+	defer client.Close()
+	c := NewConn(server)
+	defer c.Close()
+	c.State = types.STATUS
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 20 {
+			c.WritePacket(&packet.PacketStatusPing{Time: 1})
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("WritePacket blocked on a client that is not reading")
+	}
+}
+
+func TestSlowClientIsDroppedWhenQueueIsFull(t *testing.T) {
+	defer setMaxQueued(64)()
+	server, client := net.Pipe()
+	defer client.Close()
+	c := NewConn(server)
+	defer c.Close()
+
+	for range 20 { // 20 pings are far more than 64 bytes
+		c.WritePacket(&packet.PacketStatusPing{Time: 1})
+	}
+	if c.Active() {
+		t.Fatal("connection still active after its send queue overflowed")
+	}
+	client.SetReadDeadline(time.Now().Add(time.Second))
+	buf := make([]byte, 4096)
+	for {
+		if _, err := client.Read(buf); err != nil {
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				t.Fatal("socket not closed after the send queue overflowed")
+			}
+			return
+		}
+	}
+}
+
+func setMaxQueued(n int64) func() {
+	old := maxQueuedBytes
+	maxQueuedBytes = n
+	return func() { maxQueuedBytes = old }
+}
+
+func TestWritePacketReturnsEncodingError(t *testing.T) {
+	server, client := net.Pipe()
+	defer client.Close()
+	c := NewConn(server)
+	defer c.Close()
+	bad := nbt.Compound{"l": nbt.List{nbt.Int(1), nbt.String("mixed")}}
+	if err := c.WritePacket(&packet.PacketPlayUpdateEntityNBT{Tag: bad}); err == nil {
+		t.Fatal("expected the encoding error to be returned")
+	}
+}
+
+func TestWritePacketCompressedRoundTrip(t *testing.T) {
+	old := config.LanternConfig.Threshold
+	config.LanternConfig.Threshold = 64
+	defer func() { config.LanternConfig.Threshold = old }()
+
+	server, client := net.Pipe()
+	defer client.Close()
+	c := NewConn(server)
+	defer c.Close()
+	c.Compression = true
+
+	msgs := []string{"short", strings.Repeat("long enough to compress ", 20)}
+	go func() {
+		for _, m := range msgs {
+			c.WritePacket(&packet.PacketStatusResponse{Response: m})
+		}
+	}()
+	client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	r := bufio.NewReader(client)
+	for _, m := range msgs {
+		body, err := stream.ReadFrame(r, true, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := append([]byte{0x00}, append(varint(len(m)), m...)...)
+		if !bytes.Equal(body, want) {
+			t.Fatalf("got % x\nwant % x", body, want)
+		}
+	}
+}
+
+// Disconnect is called from other goroutines (kicks, duplicate logins)
+// while the connection's own goroutine is reading.
+func TestDisconnectFromAnotherGoroutine(t *testing.T) {
+	c, send := pipe(t)
+	c.State = types.STATUS
+	for range 50 {
+		send(frame(0x01, []byte{0, 0, 0, 0, 0, 0, 0, 1}))
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for c.Active() {
+			if _, _, err := c.ReadPacket(); err != nil {
+				return
+			}
+		}
+	}()
+	c.Disconnect(nil)
+	<-done
+}
+
+func TestKeepAliveTracking(t *testing.T) {
+	c, _ := pipe(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 1; i <= 100; i++ {
+			c.ExpectKeepAlive(i)
+		}
+	}()
+	for i := 1; i <= 100; i++ {
+		c.AckKeepAlive(i)
+	}
+	<-done
+	c.ExpectKeepAlive(7)
+	if c.AckKeepAlive(8) {
+		t.Error("acknowledged the wrong keepalive ID")
+	}
+	if !c.AckKeepAlive(7) {
+		t.Error("did not acknowledge the expected keepalive ID")
 	}
 }

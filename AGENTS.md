@@ -137,8 +137,13 @@ connection.
 **Sending packets.** Build a clientbound struct and call
 `player.WritePacket(&packet.PacketPlayX{...})` (or `conn.WritePacket`). The
 ID comes from the type via `clientBoundPackets`; an unregistered type is
-silently dropped (ID -1). `Conn.WritePacket` is mutex-protected and safe to
-call from any goroutine.
+silently dropped (ID -1). `WritePacket` encodes the packet in the calling
+goroutine, so it returns encoding errors and you may reuse the struct
+afterwards. It then queues the frame; it never blocks on the network and
+is safe from any goroutine. Each connection has a writer goroutine with a
+30s write deadline, and a client whose queue passes 8 MiB is dropped, so
+one slow client can't stall others. Reads have a 30s deadline, as in
+vanilla.
 
 **Events.** `server.Event()` is a `pkg/event` manager. Subscribe with the
 generic helper `event.Subscribe(server.Event(), priority, func(e *events.X) {...})`.
@@ -154,8 +159,8 @@ bulk edits (see `examples/basic`). Block to chunk is always `x >> 4` and
 in-chunk is `x & 15`, never `/ 16` or `% 16`, which are wrong for negatives.
 Valid Y is `map_world.MinY..MaxY` (0..255).
 
-**Goroutines.** One per connection (reads and handles that player's
-packets), one `tick` loop (every 500 ms, not 20 TPS yet), and one keepalive
+**Goroutines.** Two per connection (one reads and handles that player's
+packets, one writes its queue), one `tick` loop (every 500 ms, not 20 TPS yet), and one keepalive
 loop (every 5 s). Shared state (`Core.instances`, player registries, world
 maps, player fields) is **not** consistently synchronized. Don't add new
 unsynchronized shared state, and use `go test -race` when touching this area.

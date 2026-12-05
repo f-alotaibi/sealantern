@@ -261,9 +261,7 @@ type PlayKeepAliveHandler struct{}
 func (h *PlayKeepAliveHandler) Handle(p *connplayer.ConnectedPlayer, protoPacket protocol.Packet) {
 	// set player's keepalive identifier
 	packet, _ := protoPacket.(*packet.PacketPlayKeepAlive)
-	if p.Conn.KeepAlive == packet.Identifier {
-		p.Conn.KeepAlive = 0
-	}
+	p.Conn.AckKeepAlive(packet.Identifier)
 }
 
 type PlayChatHandler struct {

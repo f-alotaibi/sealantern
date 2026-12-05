@@ -120,7 +120,7 @@ func (c *Core) keepAlive() {
 		keepalive.Identifier = id
 		for _, player := range c.playerRegistry.GetPlayers() {
 			if player.Conn.State == types.PLAY {
-				player.Conn.KeepAlive = id
+				player.Conn.ExpectKeepAlive(id)
 				player.WritePacket(keepalive)
 			}
 		}
@@ -150,7 +150,6 @@ func (c *Core) handleConnection(conn *socket.Conn, id int) {
 			}
 		}
 	}
-	conn.Disconnected = true
 	slog.Info("disconnected", "remote", conn.RemoteAddr().String(), "conn", id)
 }
 
@@ -210,7 +209,7 @@ func (c *Core) GetInstanceFromUUID(uuid uuid.UUID) *gameinstance.GameInstance {
 
 func (c *Core) readPacket(conn *socket.Conn) (protocol.PacketIn, error) {
 	id, pk, err := conn.ReadPacket()
-	if err != nil || pk == nil || conn.Disconnected {
+	if err != nil || pk == nil || !conn.Active() {
 		return pk, err
 	}
 	if config.LanternConfig.Logs && id != 0x03 {
