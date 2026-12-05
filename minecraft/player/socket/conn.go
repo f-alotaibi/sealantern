@@ -39,16 +39,20 @@ type Conn struct {
 	frameReader *stream.ProtocolReader
 
 	// Outgoing packets are encoded by the caller under writeMu (so the
-	// order and the compression state are consistent) and queued for
-	// writeLoop, which owns the socket's write side.
-	writeMu      sync.Mutex
-	queue        chan []byte
-	queuedBytes  atomic.Int64
-	closed       chan struct{}
-	closeOnce    sync.Once
-	disconnected atomic.Bool
-	keepAlive    atomic.Int64
-	zw           *zlib.Writer
+	// order and the compression state are consistent) and appended to
+	// pending. writeLoop, which owns the socket's write side, sends
+	// everything pending in one write.
+	writeMu       sync.Mutex
+	outMu         sync.Mutex // guards pending and closeWriteReq
+	pending       []byte
+	closeWriteReq bool
+	wake          chan struct{} // capacity 1: "pending has data"
+	queuedBytes   atomic.Int64  // pending plus the batch being written
+	closed        chan struct{}
+	closeOnce     sync.Once
+	disconnected  atomic.Bool
+	keepAlive     atomic.Int64
+	zw            *zlib.Writer
 }
 
 // Limits for a connection. Variables so tests can shorten them.
@@ -65,16 +69,16 @@ var (
 // disconnectGrace is how long a disconnected client may keep its side open.
 const disconnectGrace = time.Second
 
-// closeWrite is queued after a disconnect packet; writeLoop half-closes
-// the socket when it reaches it.
-var closeWrite = []byte{}
+// maxRetainedBatch is the largest write buffer a connection keeps between
+// writes; a bigger one from a burst is released instead of held forever.
+const maxRetainedBatch = 256 << 10
 
 func NewConn(conn net.Conn) *Conn {
 	c := &Conn{
 		Conn:   conn,
 		Reader: &stream.ProtocolReader{Reader: bufio.NewReader(conn)},
 		State:  types.HANDSHAKING,
-		queue:  make(chan []byte, 4096),
+		wake:   make(chan struct{}, 1),
 		closed: make(chan struct{}),
 	}
 	go c.writeLoop()
@@ -111,12 +115,17 @@ func (c *Conn) writePacketLocked(packetOut protocol.PacketOut) error {
 		c.Close()
 		return errors.New("send queue full")
 	}
+	c.outMu.Lock()
+	c.pending = append(c.pending, frame...)
+	c.outMu.Unlock()
+	c.signal()
+	return nil
+}
+
+func (c *Conn) signal() {
 	select {
-	case c.queue <- frame:
-		return nil
-	default:
-		c.Close()
-		return errors.New("send queue full")
+	case c.wake <- struct{}{}:
+	default: // already signalled
 	}
 }
 
@@ -162,29 +171,42 @@ func (c *Conn) encode(p protocol.PacketOut, id int) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// writeLoop sends queued frames until the connection closes. Each write
-// has a deadline, so a client that stops reading is dropped instead of
-// blocking anyone.
+// writeLoop sends pending frames until the connection closes. Everything
+// queued while the previous write was in flight goes out in a single
+// write, so a burst costs one system call instead of one per packet. Each
+// write has a deadline, so a client that stops reading is dropped instead
+// of blocking anyone.
 func (c *Conn) writeLoop() {
+	var batch []byte
 	for {
 		select {
-		case frame := <-c.queue:
-			if len(frame) == 0 {
-				if tc, ok := c.Conn.(interface{ CloseWrite() error }); ok {
-					tc.CloseWrite()
-				} else {
-					c.Close()
-				}
-				continue
-			}
+		case <-c.wake:
+		case <-c.closed:
+			return
+		}
+		c.outMu.Lock()
+		batch, c.pending = c.pending, batch[:0]
+		closeWrite := c.closeWriteReq
+		c.outMu.Unlock()
+
+		if len(batch) > 0 {
 			c.Conn.SetWriteDeadline(time.Now().Add(writeTimeout))
-			_, err := c.Conn.Write(frame)
-			c.queuedBytes.Add(-int64(len(frame)))
+			_, err := c.Conn.Write(batch)
+			c.queuedBytes.Add(-int64(len(batch)))
 			if err != nil {
 				c.Close()
 				return
 			}
-		case <-c.closed:
+			if cap(batch) > maxRetainedBatch {
+				batch = nil
+			}
+		}
+		if closeWrite {
+			if tc, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+				tc.CloseWrite()
+			} else {
+				c.Close()
+			}
 			return
 		}
 	}
@@ -264,11 +286,10 @@ func (c *Conn) Disconnect(message component.IChatComponent) {
 		c.writePacketLocked(&packet.PacketPlayDisconnect{Component: message})
 	}
 	c.disconnected.Store(true)
-	select {
-	case c.queue <- closeWrite:
-	default:
-		c.Close()
-	}
+	c.outMu.Lock()
+	c.closeWriteReq = true
+	c.outMu.Unlock()
+	c.signal()
 	c.writeMu.Unlock()
 	c.Conn.SetReadDeadline(time.Now().Add(disconnectGrace))
 }

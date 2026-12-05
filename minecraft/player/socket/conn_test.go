@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"net"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -238,5 +240,91 @@ func TestKeepAliveTracking(t *testing.T) {
 	}
 	if !c.AckKeepAlive(7) {
 		t.Error("did not acknowledge the expected keepalive ID")
+	}
+}
+
+// countingConn records every Write; the first one blocks until release is
+// closed, so packets pile up behind it like they do under load.
+type countingConn struct {
+	net.Conn
+	release chan struct{}
+	mu      sync.Mutex
+	writes  int
+	data    bytes.Buffer
+	first   sync.Once
+}
+
+func (c *countingConn) Write(b []byte) (int, error) {
+	c.first.Do(func() { <-c.release })
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writes++
+	return c.data.Write(b)
+}
+
+func (c *countingConn) SetWriteDeadline(time.Time) error { return nil }
+func (c *countingConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *countingConn) Close() error                     { return nil }
+
+// Packets that queue up while a write is in progress must go out together
+// in one write, not one system call per packet.
+func TestQueuedPacketsAreWrittenTogether(t *testing.T) {
+	fc := &countingConn{release: make(chan struct{})}
+	c := NewConn(fc)
+	defer c.Close()
+
+	var want bytes.Buffer
+	for i := range 100 {
+		p := &packet.PacketStatusPing{Time: uint64(i)}
+		if err := c.WritePacket(p); err != nil {
+			t.Fatal(err)
+		}
+		want.Write(frame(0x01, []byte{0, 0, 0, 0, 0, 0, 0, byte(i)}))
+	}
+	close(fc.release)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		fc.mu.Lock()
+		got, writes := fc.data.Len(), fc.writes
+		fc.mu.Unlock()
+		if got == want.Len() {
+			if writes > 3 {
+				t.Errorf("100 queued packets took %d writes, want at most 3", writes)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of %d bytes written", got, want.Len())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	if !bytes.Equal(fc.data.Bytes(), want.Bytes()) {
+		t.Error("bytes on the wire differ from the packets in order")
+	}
+}
+
+// An idle connection should cost little memory; the send queue must not
+// preallocate room for thousands of packets.
+func TestNewConnIsSmall(t *testing.T) {
+	const n = 200
+	conns := make([]*Conn, 0, n)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for range n {
+		server, client := net.Pipe()
+		defer client.Close()
+		conns = append(conns, NewConn(server))
+	}
+	runtime.ReadMemStats(&after)
+	for _, c := range conns {
+		c.Close()
+	}
+	// net.Pipe itself allocates a little; bufio's 4 KiB reader dominates.
+	if per := (after.TotalAlloc - before.TotalAlloc) / n; per > 16<<10 {
+		t.Errorf("NewConn allocates %d KiB per connection, want under 16 KiB", per>>10)
 	}
 }
