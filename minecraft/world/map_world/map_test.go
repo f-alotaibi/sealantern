@@ -74,3 +74,27 @@ func TestBlockChangeInvalidatesChunkData(t *testing.T) {
 		t.Fatal("chunk still serves its data from before the block change")
 	}
 }
+
+// A copy (e.g. one map per game instance) must be independent: block
+// changes in either must never show up in the other.
+func TestCopyIsIndependent(t *testing.T) {
+	const stone, dirt, glass, wool = 1 << 4, 3 << 4, 20 << 4, 35 << 4
+	original := newMap()
+	// Two block types besides air give the section palette spare capacity.
+	original.SetBlockByID(0, 64, 0, stone)
+	original.SetBlockByID(1, 64, 0, dirt)
+
+	cp := original.Copy()
+	cp.SetBlockByID(2, 64, 0, glass)      // new block type in the copy
+	original.SetBlockByID(3, 64, 0, wool) // different new block type in the original
+
+	if got := cp.GetBlock(2, 64, 0).GetFullID(); got != glass {
+		t.Errorf("copy's glass block reads as %d after editing the original", got)
+	}
+	if got := cp.GetBlock(3, 64, 0).GetFullID(); got != 0 {
+		t.Errorf("original's edit appeared in the copy: %d", got)
+	}
+	if got := original.GetBlock(2, 64, 0).GetFullID(); got != 0 {
+		t.Errorf("copy's edit appeared in the original: %d", got)
+	}
+}

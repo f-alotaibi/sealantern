@@ -4,7 +4,7 @@ import "sync/atomic"
 
 var eid atomic.Int32
 
+// NextEID returns a new entity ID, unique even under concurrent calls.
 func NextEID() int32 {
-	eid.Add(1)
-	return eid.Load()
+	return eid.Add(1)
 }

@@ -200,8 +200,10 @@ func (m *Map) Copy() *Map {
 			sectionSkylight := bytes.Clone(section.SkyLight[:])
 			sectionBlockLight := bytes.Clone(section.BlockLight[:])
 			sectionSlice[i] = &chunk.ChunkSection{
+				// Clone the palette: sharing its backing array would let a
+				// new block type added in one map overwrite one in the other.
 				Palette: &chunk.ChunkBlockPalette{
-					Content: sectionPalette.Content,
+					Content: slices.Clone(sectionPalette.Content),
 				},
 				Blocks:     [4096]byte(sectionBlocks),
 				SkyLight:   [2048]byte(sectionSkylight),
