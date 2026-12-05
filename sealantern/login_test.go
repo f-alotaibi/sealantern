@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,4 +225,48 @@ func TestDuplicateLoginReplacesOldSession(t *testing.T) {
 	if got := lobby.Players.GetPlayers(); len(got) != 1 || got[0] != players[0] {
 		t.Fatalf("lobby after duplicate login: %d players", len(got))
 	}
+}
+
+// A login that fails after the player was registered (here: no instance
+// chosen) must not leave a registry entry that locks the name out.
+func TestFailedJoinDoesNotLockOutUsername(t *testing.T) {
+	c, addr := testServer(t)
+	var refuse atomic.Bool
+	refuse.Store(true)
+	event.Subscribe(c.Event(), 10, func(e *events.PlayerPreJoinEvent) {
+		if refuse.Load() {
+			e.Player.Disconnect(component.ChatMessage("not now"))
+		}
+	})
+	// The lower-priority lobby subscriber from testServer still runs, so
+	// make the first attempt fail through a missing instance instead.
+	event.Subscribe(c.Event(), -10, func(e *events.PlayerPreJoinEvent) {
+		if refuse.Load() {
+			e.SetInstance(nil)
+		}
+	})
+
+	first := dial(t, addr)
+	first.login("Carol")
+	if !first.closed() {
+		t.Fatal("first attempt not closed")
+	}
+	first.conn.Close() // as a real client does on disconnect
+	waitFor(t, func() bool { return len(c.GetPlayerRegistry().GetPlayers()) == 0 },
+		"registry still holds the player after a failed join")
+
+	refuse.Store(false)
+	second := dial(t, addr)
+	second.login("Carol")
+	second.until(0x01) // Join Game
+}
+
+func waitFor(t *testing.T, cond func() bool, msg string) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Fatal(msg)
 }

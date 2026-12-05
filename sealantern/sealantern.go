@@ -130,15 +130,26 @@ func (c *Core) keepAlive() {
 
 func (c *Core) handleConnection(conn *socket.Conn, id int) {
 	defer conn.Close()
+	// readLoop recovers its own panics so the cleanup below still runs;
+	// this catches a panic in the cleanup itself.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("panic while closing connection", "conn", id, "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
 
 	slog.Info("connected", "remote", conn.RemoteAddr().String(), "conn", id)
 
 	c.readLoop(conn, id)
 
-	if conn.State == types.PLAY {
-		registeredPlayer := c.playerRegistry.GetPlayerFromUUID(conn.UUID)
-		if registeredPlayer != nil {
-			c.playerRegistry.UnregisterPlayer(registeredPlayer)
+	// The player is registered during login, so a login that fails after
+	// that must be cleaned up too. Only this connection's own entry is
+	// removed: a rejected duplicate login shares the UUID of the session
+	// that is still online.
+	registeredPlayer := c.playerRegistry.GetPlayerFromUUID(conn.UUID)
+	if registeredPlayer != nil && registeredPlayer.Conn == conn {
+		c.playerRegistry.UnregisterPlayer(registeredPlayer)
+		if conn.State == types.PLAY {
 			c.Event().Fire(&events.PlayerQuitEvent{
 				Player: registeredPlayer,
 			})
