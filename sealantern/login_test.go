@@ -13,31 +13,29 @@ import (
 
 	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/player"
-	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
-	"github.com/f-alotaibi/sealantern/minecraft/protocol/packethandler"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
 	"github.com/f-alotaibi/sealantern/minecraft/world"
 	"github.com/f-alotaibi/sealantern/minecraft/world/chunk"
 	"github.com/f-alotaibi/sealantern/minecraft/world/map_world"
-	"github.com/f-alotaibi/sealantern/pkg/command"
 	"github.com/f-alotaibi/sealantern/pkg/component"
 	"github.com/f-alotaibi/sealantern/pkg/event"
 	"github.com/f-alotaibi/sealantern/pkg/events"
 	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
 )
 
-// testServer runs a Core with one lobby instance on a loopback listener.
-func testServer(t *testing.T) (*Core, string) {
+// testServer runs a server with one lobby instance on a loopback listener.
+// Limits and quotas are off unless a change turns them on.
+func testServer(t *testing.T, changes ...func(*config.Config)) (*Core, string) {
 	t.Helper()
-	c := &Core{
-		playerRegistry: player.NewPlayerRegistry(),
-		instances:      map[string]*gameinstance.GameInstance{},
-		commandMgr:     command.NewManager(),
-		eventMgr:       event.New(),
+	cfg := config.Config{InfoFowarding: config.InfoFowardingOfflineMode}
+	for _, change := range changes {
+		change(&cfg)
 	}
-	packet.InitRegistry()
-	packethandler.InitRegistry(c)
+	c, err := New(Options{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	m := &map_world.Map{Spawn: world.Position{Y: 65}, Dimension: world.OVERWORLD, ChunkMap: map[chunk.ChunkKey]*chunk.Chunk{}}
 	m.SetBlockByID(0, 64, 0, 1<<4)
@@ -52,8 +50,6 @@ func testServer(t *testing.T) (*Core, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Packet registries are package globals, so every connection must be
-	// finished before the next test re-initialises them.
 	var (
 		wg    sync.WaitGroup
 		mu    sync.Mutex
@@ -272,14 +268,6 @@ func waitFor(t *testing.T, cond func() bool, msg string) {
 	t.Fatal(msg)
 }
 
-// withConfig changes the global config for one test.
-func withConfig(t *testing.T, change func(*config.Config)) {
-	t.Helper()
-	old := config.LanternConfig
-	change(&config.LanternConfig)
-	t.Cleanup(func() { config.LanternConfig = old })
-}
-
 // rejected reports whether the server closes a fresh connection without
 // it sending anything (the limits act at accept time).
 func rejected(cl *client) bool {
@@ -290,8 +278,7 @@ func rejected(cl *client) bool {
 }
 
 func TestPerIPConnectionLimit(t *testing.T) {
-	withConfig(t, func(c *config.Config) { c.MaxConnectionsPerIP = 2 })
-	_, addr := testServer(t)
+	_, addr := testServer(t, func(c *config.Config) { c.MaxConnectionsPerIP = 2 })
 	first, second := dial(t, addr), dial(t, addr)
 	if third := dial(t, addr); !rejected(third) {
 		t.Fatal("third connection from one IP was accepted")
@@ -307,8 +294,7 @@ func TestPerIPConnectionLimit(t *testing.T) {
 }
 
 func TestGlobalConnectionLimit(t *testing.T) {
-	withConfig(t, func(c *config.Config) { c.MaxConnections = 1 })
-	_, addr := testServer(t)
+	_, addr := testServer(t, func(c *config.Config) { c.MaxConnections = 1 })
 	dial(t, addr)
 	if second := dial(t, addr); !rejected(second) {
 		t.Fatal("connection beyond the global limit was accepted")
@@ -317,11 +303,10 @@ func TestGlobalConnectionLimit(t *testing.T) {
 
 // Behind a proxy every player connects from the proxy's IP.
 func TestPerIPLimitIgnoredBehindProxy(t *testing.T) {
-	withConfig(t, func(c *config.Config) {
+	_, addr := testServer(t, func(c *config.Config) {
 		c.MaxConnectionsPerIP = 1
 		c.InfoFowarding = config.InfoFowardingBungeeMode
 	})
-	_, addr := testServer(t)
 	dial(t, addr)
 	if second := dial(t, addr); rejected(second) {
 		t.Fatal("per-IP limit applied to a proxy's connections")
@@ -339,11 +324,10 @@ func forwardedHandshake(cl *client, uuidHex, properties string) {
 const forwardedUUID = "069a79f444e94726a5befca90e38aaf5"
 
 func TestBungeeGuardAcceptsValidToken(t *testing.T) {
-	withConfig(t, func(c *config.Config) {
+	c, addr := testServer(t, func(c *config.Config) {
 		c.InfoFowarding = config.InfoFowardingBungeeGuardMode
 		c.BungeeGuardTokens = []string{"old-token", "s3cret"}
 	})
-	c, addr := testServer(t)
 	cl := dial(t, addr)
 	forwardedHandshake(cl, forwardedUUID,
 		`[{"name":"textures","value":"skin"},{"name":"bungeeguard-token","value":"s3cret"}]`)
@@ -361,11 +345,10 @@ func TestBungeeGuardAcceptsValidToken(t *testing.T) {
 }
 
 func TestBungeeGuardRejectsBadTokens(t *testing.T) {
-	withConfig(t, func(c *config.Config) {
+	c, addr := testServer(t, func(c *config.Config) {
 		c.InfoFowarding = config.InfoFowardingBungeeGuardMode
 		c.BungeeGuardTokens = []string{"s3cret"}
 	})
-	c, addr := testServer(t)
 	for name, props := range map[string]string{
 		"no properties": "",
 		"no token":      `[{"name":"textures","value":"skin"}]`,
@@ -393,12 +376,11 @@ func TestBungeeGuardRejectsBadTokens(t *testing.T) {
 // Behind a proxy with trusted_proxies set, only the proxy may connect:
 // anyone else could otherwise use up the connection slots the proxy needs.
 func TestUntrustedConnectionsRefusedBehindProxy(t *testing.T) {
-	withConfig(t, func(c *config.Config) {
+	_, addr := testServer(t, func(c *config.Config) {
 		c.InfoFowarding = config.InfoFowardingBungeeGuardMode
 		c.BungeeGuardTokens = []string{"s3cret"}
 		c.TrustedProxies = []string{"192.0.2.10"} // not the loopback address the test dials from
 	})
-	_, addr := testServer(t)
 	if cl := dial(t, addr); !rejected(cl) {
 		t.Fatal("connection from an untrusted address was accepted behind a proxy")
 	}
@@ -406,12 +388,11 @@ func TestUntrustedConnectionsRefusedBehindProxy(t *testing.T) {
 
 // A trusted proxy carries many players, so it is exempt from the per-IP limit.
 func TestTrustedProxyExemptFromPerIPLimit(t *testing.T) {
-	withConfig(t, func(c *config.Config) {
+	_, addr := testServer(t, func(c *config.Config) {
 		c.InfoFowarding = config.InfoFowardingBungeeMode
 		c.MaxConnectionsPerIP = 1
 		c.TrustedProxies = []string{"127.0.0.1"}
 	})
-	_, addr := testServer(t)
 	dial(t, addr)
 	if second := dial(t, addr); rejected(second) {
 		t.Fatal("per-IP limit applied to a trusted proxy")
@@ -421,8 +402,7 @@ func TestTrustedProxyExemptFromPerIPLimit(t *testing.T) {
 // A client that floods packets is disconnected: many packets (arm swing,
 // entity actions) are rebroadcast to every player, amplifying a flood.
 func TestPacketFloodDisconnects(t *testing.T) {
-	withConfig(t, func(c *config.Config) { c.MaxPacketsPerSecond = 5 })
-	c, addr := testServer(t)
+	c, addr := testServer(t, func(c *config.Config) { c.MaxPacketsPerSecond = 5 })
 	cl := dial(t, addr)
 	cl.login("Flooder")
 	cl.until(0x01) // Join Game
@@ -440,8 +420,7 @@ func TestPacketFloodDisconnects(t *testing.T) {
 }
 
 func TestConnectionRateQuota(t *testing.T) {
-	withConfig(t, func(c *config.Config) { c.ConnectionsPerSecond, c.ConnectionBurst = 0.1, 2 })
-	_, addr := testServer(t)
+	_, addr := testServer(t, func(c *config.Config) { c.ConnectionsPerSecond, c.ConnectionBurst = 0.1, 2 })
 	dial(t, addr)
 	dial(t, addr)
 	if third := dial(t, addr); !rejected(third) {
@@ -450,8 +429,7 @@ func TestConnectionRateQuota(t *testing.T) {
 }
 
 func TestLoginRateQuota(t *testing.T) {
-	withConfig(t, func(c *config.Config) { c.LoginsPerSecond, c.LoginBurst = 0.1, 1 })
-	_, addr := testServer(t)
+	_, addr := testServer(t, func(c *config.Config) { c.LoginsPerSecond, c.LoginBurst = 0.1, 1 })
 	first := dial(t, addr)
 	first.login("First")
 	first.until(0x01)
@@ -466,13 +444,33 @@ func TestLoginRateQuota(t *testing.T) {
 // Behind a proxy without trusted_proxies, every player has the proxy's
 // address, so the per-address quotas cannot apply.
 func TestRateQuotasIgnoredBehindProxy(t *testing.T) {
-	withConfig(t, func(c *config.Config) {
+	_, addr := testServer(t, func(c *config.Config) {
 		c.InfoFowarding = config.InfoFowardingBungeeMode
 		c.ConnectionsPerSecond, c.ConnectionBurst = 0.1, 1
 	})
-	_, addr := testServer(t)
 	dial(t, addr)
 	if second := dial(t, addr); rejected(second) {
 		t.Fatal("connection rate quota applied to a proxy")
+	}
+}
+
+// Two servers with different configs in one process must each follow their
+// own: config and packet handlers used to be package globals.
+func TestTwoServersInOneProcess(t *testing.T) {
+	plain, plainAddr := testServer(t)
+	compressed, compressedAddr := testServer(t, func(c *config.Config) { c.Compression, c.Threshold = true, 64 })
+
+	a := dial(t, compressedAddr)
+	a.login("Alice")
+	if id, _, err := a.next(); err != nil || id != 0x03 {
+		t.Fatalf("compressed server: first packet id=%#x err=%v; want Set Compression", id, err)
+	}
+	b := dial(t, plainAddr)
+	b.login("Bob")
+	b.until(0x01) // Join Game, uncompressed
+
+	waitFor(t, func() bool { return len(compressed.GetPlayerRegistry().GetPlayers()) == 1 }, "Alice not on the compressed server")
+	if names := plain.GetPlayerRegistry().GetPlayers(); len(names) != 1 || names[0].Username() != "Bob" {
+		t.Fatalf("plain server's players: %d; want only Bob", len(names))
 	}
 }

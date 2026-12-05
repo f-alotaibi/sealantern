@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/f-alotaibi/sealantern/config"
 	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/player"
@@ -16,4 +17,6 @@ type Server interface {
 	Command() *command.Manager
 	GetInstanceFromUUID(uuid.UUID) *gameinstance.GameInstance
 	Brand() string
+	// Config returns the server's configuration. Treat it as read-only.
+	Config() *config.Config
 }

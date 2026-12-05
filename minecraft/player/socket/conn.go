@@ -15,7 +15,6 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
@@ -52,7 +51,7 @@ type Conn struct {
 	closeWriteReq bool
 	wake          chan struct{} // capacity 1: "pending has data"
 	flushNow      chan struct{} // capacity 1: "don't wait for the flush window"
-	flushDelay    time.Duration
+	opts          Options
 	queuedBytes   atomic.Int64 // pending plus the batch being written
 	closed        chan struct{}
 	closeOnce     sync.Once
@@ -64,26 +63,59 @@ type Conn struct {
 	rateCount int
 }
 
-// Limits for a connection. Variables so tests can shorten them.
-var (
-	// readTimeout drops a client that sends nothing for this long
-	// (vanilla uses 30s; a playing client sends a packet every tick).
-	readTimeout = 30 * time.Second
-	// writeTimeout drops a client that stops reading its socket.
-	writeTimeout = 30 * time.Second
-	// maxQueuedBytes drops a client that falls this far behind.
-	maxQueuedBytes int64 = 8 << 20
+// Options configure a connection. Zero durations and limits take the
+// defaults below; the compression fields are used as given (a server fills
+// them from its config).
+type Options struct {
+	// CompressionThreshold is the packet size from which packets are
+	// compressed once compression is on (the value sent in Set Compression).
+	CompressionThreshold int
+	// CompressionLevel is the zlib level (-1 is zlib's default).
+	CompressionLevel int
+	// LogPackets logs every packet at debug level.
+	LogPackets bool
+	// FlushDelay is how long the connection collects outgoing packets
+	// before writing them, so a burst goes out in one system call. The
+	// client processes packets 20 times a second, so a few milliseconds
+	// are invisible to players. Negative writes as soon as possible.
+	FlushDelay time.Duration
+	// ReadTimeout drops a client that sends nothing for this long (vanilla
+	// uses 30s; a playing client sends a packet every tick).
+	ReadTimeout time.Duration
+	// WriteTimeout drops a client that stops reading its socket.
+	WriteTimeout time.Duration
+	// MaxQueuedBytes drops a client that falls this far behind.
+	MaxQueuedBytes int64
+}
+
+// Defaults for zero Options fields.
+const (
+	DefaultFlushDelay           = 2 * time.Millisecond
+	DefaultReadTimeout          = 30 * time.Second
+	DefaultWriteTimeout         = 30 * time.Second
+	DefaultMaxQueuedBytes int64 = 8 << 20
 )
 
-// FlushDelay is how long a connection collects outgoing packets before
-// writing them, so a burst goes out in one system call. Zero writes as
-// soon as the writer is free. The client only processes packets 20 times
-// a second, so a few milliseconds are invisible to players. It applies to
-// connections created after it is set.
-var FlushDelay = DefaultFlushDelay
+// DefaultOptions returns the options NewConn uses.
+func DefaultOptions() Options {
+	return Options{CompressionThreshold: 256, CompressionLevel: -1}.withDefaults()
+}
 
-// DefaultFlushDelay is FlushDelay's initial value.
-const DefaultFlushDelay = 2 * time.Millisecond
+func (o Options) withDefaults() Options {
+	if o.FlushDelay == 0 {
+		o.FlushDelay = DefaultFlushDelay
+	}
+	if o.ReadTimeout == 0 {
+		o.ReadTimeout = DefaultReadTimeout
+	}
+	if o.WriteTimeout == 0 {
+		o.WriteTimeout = DefaultWriteTimeout
+	}
+	if o.MaxQueuedBytes == 0 {
+		o.MaxQueuedBytes = DefaultMaxQueuedBytes
+	}
+	return o
+}
 
 // flushBytes ends the flush window early once this much is pending.
 const flushBytes = 64 << 10
@@ -96,15 +128,21 @@ const disconnectGrace = time.Second
 // of held for the connection's lifetime.
 const maxRetainedBuffer = 16 << 10
 
+// NewConn wraps conn with DefaultOptions.
 func NewConn(conn net.Conn) *Conn {
+	return NewConnWithOptions(conn, DefaultOptions())
+}
+
+// NewConnWithOptions wraps conn; zero fields in opts take the defaults.
+func NewConnWithOptions(conn net.Conn, opts Options) *Conn {
 	c := &Conn{
-		Conn:       conn,
-		Reader:     &stream.ProtocolReader{Reader: bufio.NewReader(conn)},
-		State:      types.HANDSHAKING,
-		wake:       make(chan struct{}, 1),
-		flushNow:   make(chan struct{}, 1),
-		flushDelay: FlushDelay,
-		closed:     make(chan struct{}),
+		Conn:     conn,
+		Reader:   &stream.ProtocolReader{Reader: bufio.NewReader(conn)},
+		State:    types.HANDSHAKING,
+		wake:     make(chan struct{}, 1),
+		flushNow: make(chan struct{}, 1),
+		opts:     opts.withDefaults(),
+		closed:   make(chan struct{}),
 	}
 	go c.writeLoop()
 	return c
@@ -139,7 +177,7 @@ func (c *Conn) writePacketLocked(packetOut protocol.PacketOut) error {
 	if err != nil {
 		return fmt.Errorf("encode %T: %w", packetOut, err)
 	}
-	if config.LanternConfig.Logs && id != 0x26 {
+	if c.opts.LogPackets && id != 0x26 {
 		slog.Debug("packet out", "id", id, "type", reflect.TypeOf(packetOut), "packet", fmt.Sprint(packetOut))
 	}
 	err = c.enqueue(body, nil)
@@ -158,10 +196,10 @@ func (c *Conn) enqueue(body, frame []byte) error {
 	if frame != nil {
 		c.pending = append(c.pending, frame...)
 	} else {
-		c.pending = appendFrame(c.pending, body, c.Compression)
+		c.pending = appendFrame(c.pending, body, c.Compression, c.opts.CompressionThreshold, c.opts.CompressionLevel)
 	}
 	n := len(c.pending) - before
-	if c.queuedBytes.Add(int64(n)) > maxQueuedBytes {
+	if c.queuedBytes.Add(int64(n)) > c.opts.MaxQueuedBytes {
 		c.pending = c.pending[:before]
 		c.outMu.Unlock()
 		slog.Debug("dropping slow client", "remote", c.RemoteAddr().String(), "queued", c.queuedBytes.Load())
@@ -205,23 +243,23 @@ func encodeBody(w *stream.ProtocolWriter, p protocol.PacketOut, id int) (body []
 
 // appendFrame appends the frame for body (packet ID and data) to dst:
 // length-prefixed, and in the compressed format when compressed is set,
-// with bodies at or above the threshold zlib-compressed.
-func appendFrame(dst, body []byte, compressed bool) []byte {
+// with bodies at or above threshold zlib-compressed at level.
+func appendFrame(dst, body []byte, compressed bool, threshold, level int) []byte {
 	if !compressed {
 		dst = appendVarInt(dst, len(body))
 		return append(dst, body...)
 	}
-	if len(body) < config.LanternConfig.Threshold {
+	if len(body) < threshold {
 		dst = appendVarInt(dst, 1+len(body)) // Data Length 0 takes one byte
 		dst = append(dst, 0)
 		return append(dst, body...)
 	}
 	zb := zbufPool.Get().(*bytes.Buffer)
 	zb.Reset()
-	zw := zlibWriter(zb)
+	zw, pool := zlibWriter(zb, level)
 	zw.Write(body)
 	zw.Close()
-	zlibPool.Put(zw)
+	pool.Put(zw)
 
 	var dl [5]byte
 	dataLength := appendVarInt(dl[:0], len(body))
@@ -276,34 +314,39 @@ func putLargeWriter(w *stream.ProtocolWriter) {
 	}
 }
 
-// zlib writers are large, so they are pooled rather than kept per connection.
+// zlib writers are large, so they are pooled rather than kept per
+// connection: one pool per compression level (HuffmanOnly..BestCompression).
 var (
-	zlibPool sync.Pool
-	zbufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+	zlibPools [zlib.BestCompression - zlib.HuffmanOnly + 1]sync.Pool
+	zbufPool  = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 )
 
-func zlibWriter(w io.Writer) *zlib.Writer {
-	if zw, ok := zlibPool.Get().(*zlib.Writer); ok {
-		zw.Reset(w)
-		return zw
-	}
-	level := config.LanternConfig.CompressionLevel
+// zlibWriter returns a writer at level writing to w, and the pool to put
+// it back into.
+func zlibWriter(w io.Writer, level int) (*zlib.Writer, *sync.Pool) {
 	if level < zlib.HuffmanOnly || level > zlib.BestCompression {
 		level = zlib.DefaultCompression
 	}
+	pool := &zlibPools[level-zlib.HuffmanOnly]
+	if zw, ok := pool.Get().(*zlib.Writer); ok {
+		zw.Reset(w)
+		return zw, pool
+	}
 	zw, _ := zlib.NewWriterLevel(w, level)
-	return zw
+	return zw, pool
 }
 
 // Prepared is a packet encoded once for sending to many connections, so a
 // broadcast does not re-encode (or re-compress) it for every recipient.
 // Changing the packet after Prepare does not affect what is sent.
 type Prepared struct {
-	registered     bool
-	err            error
-	body           []byte
-	plain          []byte
-	compressOnce   sync.Once
+	registered bool
+	err        error
+	body       []byte
+	plain      []byte
+
+	mu             sync.Mutex // guards the compressed form
+	compressedFor  [2]int     // threshold and level of compressedForm
 	compressedForm []byte
 }
 
@@ -318,11 +361,18 @@ func Prepare(p protocol.PacketOut) *Prepared {
 	if err != nil {
 		return &Prepared{registered: true, err: fmt.Errorf("encode %T: %w", p, err)}
 	}
-	return &Prepared{registered: true, body: body, plain: appendFrame(nil, body, false)}
+	return &Prepared{registered: true, body: body, plain: appendFrame(nil, body, false, 0, 0)}
 }
 
-func (p *Prepared) compressed() []byte {
-	p.compressOnce.Do(func() { p.compressedForm = appendFrame(nil, p.body, true) })
+// compressed returns the compressed frame for threshold and level,
+// encoding it on first use (all recipients normally share one setting).
+func (p *Prepared) compressed(threshold, level int) []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.compressedForm == nil || p.compressedFor != [2]int{threshold, level} {
+		p.compressedForm = appendFrame(nil, p.body, true, threshold, level)
+		p.compressedFor = [2]int{threshold, level}
+	}
 	return p.compressedForm
 }
 
@@ -341,7 +391,7 @@ func (c *Conn) WritePrepared(p *Prepared) error {
 	}
 	frame := p.plain
 	if c.Compression {
-		frame = p.compressed()
+		frame = p.compressed(c.opts.CompressionThreshold, c.opts.CompressionLevel)
 	}
 	return c.enqueue(nil, frame)
 }
@@ -354,8 +404,8 @@ func (c *Conn) WritePrepared(p *Prepared) error {
 func (c *Conn) writeLoop() {
 	var batch []byte
 	var window *time.Timer
-	if c.flushDelay > 0 {
-		window = time.NewTimer(c.flushDelay)
+	if c.opts.FlushDelay > 0 {
+		window = time.NewTimer(c.opts.FlushDelay)
 		window.Stop()
 	}
 	for {
@@ -365,7 +415,7 @@ func (c *Conn) writeLoop() {
 			return
 		}
 		if window != nil {
-			window.Reset(c.flushDelay)
+			window.Reset(c.opts.FlushDelay)
 			select {
 			case <-window.C:
 			case <-c.flushNow:
@@ -380,7 +430,7 @@ func (c *Conn) writeLoop() {
 		c.outMu.Unlock()
 
 		if len(batch) > 0 {
-			c.Conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+			c.Conn.SetWriteDeadline(time.Now().Add(c.opts.WriteTimeout))
 			_, err := c.Conn.Write(batch)
 			c.queuedBytes.Add(-int64(len(batch)))
 			if err != nil {
@@ -419,9 +469,9 @@ func (c *Conn) Close() error {
 // not know; they are skipped.
 func (c *Conn) ReadPacket() (id int, pk protocol.PacketIn, err error) {
 	if c.Active() {
-		c.Conn.SetReadDeadline(time.Now().Add(readTimeout))
+		c.Conn.SetReadDeadline(time.Now().Add(c.opts.ReadTimeout))
 	}
-	body, err := c.frames.Read(c.Reader, c.Compression, config.LanternConfig.Threshold)
+	body, err := c.frames.Read(c.Reader, c.Compression, c.opts.CompressionThreshold)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -450,7 +500,7 @@ func (c *Conn) HandlePacket(id int, length int, reader *stream.ProtocolReader) (
 	typ := packet.GetPacketTypeFromRegistry(c.State, id)
 
 	if typ == nil {
-		if config.LanternConfig.Logs {
+		if c.opts.LogPackets {
 			slog.Debug("unknown packet", "state", c.State, "id", id)
 		}
 		return nil, nil

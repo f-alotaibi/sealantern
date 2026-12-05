@@ -77,7 +77,14 @@ Without it the server logs a warning at startup.
 ## Using it
 
 ```go
-server := sealantern.Init()
+cfg, err := config.Load("config.json") // or config.Default(), config.Parse(...)
+if err != nil {
+	log.Fatal(err)
+}
+server, err := sealantern.New(sealantern.Options{Config: cfg})
+if err != nil {
+	log.Fatal(err)
+}
 
 lobby := &gameinstance.GameInstance{
 	World:    myWorld, // *map_world.Map

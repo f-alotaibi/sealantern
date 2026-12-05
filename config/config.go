@@ -104,10 +104,11 @@ func Parse(data []byte) (Config, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return Config{}, err
 	}
-	return c, c.validate()
+	return c, c.Validate()
 }
 
-func (c Config) validate() error {
+// Validate reports whether c is a usable configuration.
+func (c Config) Validate() error {
 	switch c.InfoFowarding {
 	case InfoFowardingOfflineMode, InfoFowardingBungeeMode:
 	case InfoFowardingBungeeGuardMode:
@@ -148,19 +149,15 @@ const (
 	InfoFowardingBungeeGuardMode InfoFowardingType = "bungeeguard"
 )
 
-var (
-	LanternConfig Config
-)
-
-func InitConfig() (err error) {
-	file, err := os.ReadFile("./config.json")
+// Load reads and validates a config.json file.
+func Load(path string) (Config, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		panic(err)
+		return Config{}, err
 	}
-	c, err := Parse(file)
+	c, err := Parse(data)
 	if err != nil {
-		panic(fmt.Errorf("config.json: %w", err))
+		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
-	LanternConfig = c
-	return
+	return c, nil
 }

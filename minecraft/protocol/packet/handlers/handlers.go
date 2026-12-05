@@ -30,7 +30,9 @@ import (
 	"github.com/f-alotaibi/sealantern/sealantern/server"
 )
 
-type HandshakeHandler struct{}
+type HandshakeHandler struct {
+	Server server.Server
+}
 
 func (h *HandshakeHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) {
 	// set player state, address
@@ -39,7 +41,7 @@ func (h *HandshakeHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) {
 		p.Disconnect(nil)
 		return
 	}
-	if forwarding() {
+	if forwarding(h.Server.Config()) {
 		split := strings.Split(packet.Address, "\x00")
 		if (len(split) == 3 && split[2] != "") || len(split) == 4 {
 			p.ProxyData = split
@@ -50,8 +52,8 @@ func (h *HandshakeHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) {
 }
 
 // forwarding reports whether player data is forwarded by a BungeeCord proxy.
-func forwarding() bool {
-	m := config.LanternConfig.InfoFowarding
+func forwarding(cfg *config.Config) bool {
+	m := cfg.InfoFowarding
 	return m == config.InfoFowardingBungeeMode || m == config.InfoFowardingBungeeGuardMode
 }
 
@@ -185,7 +187,8 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 
 	p.Username = loginStartPacket.Username
 	var playerProfile *profile.PlayerProfile
-	if forwarding() {
+	cfg := h.Server.Config()
+	if forwarding(cfg) {
 		if p.ProxyData == nil {
 			p.Disconnect(component.ChatMessage("If you wish to use IP forwarding, please enable it in your BungeeCord config as well!"))
 			return
@@ -210,9 +213,9 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 				return
 			}
 		}
-		if config.LanternConfig.InfoFowarding == config.InfoFowardingBungeeGuardMode {
+		if cfg.InfoFowarding == config.InfoFowardingBungeeGuardMode {
 			var ok bool
-			if properties, ok = checkBungeeGuard(properties, config.LanternConfig.BungeeGuardTokens); !ok {
+			if properties, ok = checkBungeeGuard(properties, cfg.BungeeGuardTokens); !ok {
 				slog.Warn("rejected forwarded login: missing or invalid BungeeGuard token", "remote", p.RemoteAddr().String(), "name", p.Username)
 				p.Disconnect(component.ChatMessage("Unable to authenticate"))
 				return
@@ -242,9 +245,9 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 	}
 
 	// check if compression is on
-	if config.LanternConfig.Compression {
+	if cfg.Compression {
 		p.WritePacket(&packet.PacketLoginSetCompression{
-			Threshold: config.LanternConfig.Threshold,
+			Threshold: cfg.Threshold,
 		})
 		p.Compression = true
 	}

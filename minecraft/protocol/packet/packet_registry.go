@@ -15,7 +15,17 @@ func packetTypeHash(state types.State, id int) int16 {
 	return int16(id) + (int16(state) << 8)
 }
 
-func InitRegistry() {
+// The registries are the fixed 1.8 protocol tables, the same for every
+// server, so they are built once when the package loads.
+func init() { registerPackets() }
+
+// InitRegistry is a no-op kept for compatibility; the registry is built
+// when the package loads.
+//
+// Deprecated: there is nothing to initialise.
+func InitRegistry() {}
+
+func registerPackets() {
 	serverBoundPackets[packetTypeHash(types.HANDSHAKING, 0x00)] = reflect.TypeFor[PacketHandshake]()
 	serverBoundPackets[packetTypeHash(types.STATUS, 0x00)] = reflect.TypeFor[PacketStatusRequest]()
 	serverBoundPackets[packetTypeHash(types.STATUS, 0x01)] = reflect.TypeFor[PacketStatusPing]()

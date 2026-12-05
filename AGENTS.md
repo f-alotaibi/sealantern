@@ -79,10 +79,10 @@ instead of claiming it works.
 ## Layout
 
 ```
-sealantern/            Core: Init(), Start(), connection loop, instances, keepalive, tick
+sealantern/            Core: New(Options), Start(), connection loop, limits, instances, keepalive, tick
   server/              Server interface handed to packet handlers (avoids import cycles)
   entitymanager/       Global entity ID allocator
-config/                config.json loading (global config.LanternConfig)
+config/                Config: config.json schema, Load/Parse/Default, validation (no globals)
 minecraft/
   protocol/            PacketIn / PacketOut interfaces
     stream/            ProtocolReader / ProtocolWriter: VarInt, strings, positions, slots, NBT, metadata
@@ -107,6 +107,14 @@ scripts/smoke.sh       Used by `make smoke` and CI
 ```
 
 ## How it works
+
+**Servers and config.** There is no global state: `sealantern.New(Options{Config, Conn})`
+builds a server from a `config.Config` (from `config.Load`, `Parse` or
+`Default`) and optional `socket.Options`, and several servers can run in
+one process. Packet handlers reach the config through `server.Server.Config()`,
+and connections get their settings as `socket.Options`. Don't add package-level
+mutable state; put it on the server or the connection. The packet ID
+registry is a fixed protocol table built at package load.
 
 **Connection lifecycle.** `Core.Start` accepts TCP connections. Then
 `acceptConn` applies `max_connections`, `max_connections_per_ip` and
@@ -152,7 +160,7 @@ goroutine, so it returns encoding errors and you may reuse the struct
 afterwards. It then appends the frame to the connection's pending
 buffer; it never blocks on the network and is safe from any goroutine.
 Each connection has a writer goroutine that collects packets for
-`socket.FlushDelay` (2 ms by default) and sends them in one write, with a
+`socket.Options.FlushDelay` (2 ms by default) and sends them in one write, with a
 30s write deadline. A client more than 8 MiB behind is dropped, so one
 slow client can't stall others. Reads have a 30s deadline, as in vanilla.
 **When sending the same packet to many players, encode it once with

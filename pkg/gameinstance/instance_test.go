@@ -10,7 +10,6 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/player/connplayer"
 	"github.com/f-alotaibi/sealantern/minecraft/player/profile"
 	"github.com/f-alotaibi/sealantern/minecraft/player/socket"
-	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/world"
 	"github.com/f-alotaibi/sealantern/minecraft/world/chunk"
 	"github.com/f-alotaibi/sealantern/minecraft/world/map_world"
@@ -28,7 +27,6 @@ func (discardConn) RemoteAddr() net.Addr             { return &net.TCPAddr{} }
 // The tick loop sends chunks to every player in the instance while a
 // login goroutine is joining a new player, which also sends its chunks.
 func TestJoinWhileTicking(t *testing.T) {
-	packet.InitRegistry()
 	m := &map_world.Map{Spawn: world.Position{X: 8, Y: 65, Z: 8}, Dimension: world.OVERWORLD, ChunkMap: map[chunk.ChunkKey]*chunk.Chunk{}}
 	instance := &GameInstance{World: m, Players: player.NewPlayerRegistry()}
 

@@ -36,7 +36,20 @@ import (
 	"github.com/f-alotaibi/sealantern/pkg/event"
 )
 
+// Options configure a server for New.
+type Options struct {
+	// Config is what config.json holds; build it with config.Load,
+	// config.Parse or config.Default.
+	Config config.Config
+	// Conn tunes connections; zero fields take the socket package's
+	// defaults. The compression settings come from Config.
+	Conn socket.Options
+}
+
 type Core struct {
+	cfg            *config.Config
+	connOpts       socket.Options
+	handlers       *packethandler.Registry
 	connCounter    int
 	brand          string
 	playerRegistry *player.PlayerRegistry
@@ -50,32 +63,59 @@ type Core struct {
 	conns          sync.WaitGroup // connections being served
 }
 
-func Init() *Core {
-	config.InitConfig()
-	if config.LanternConfig.Logs {
-		slog.SetLogLoggerLevel(slog.LevelDebug)
+// New returns a server for opts. Several servers can run in one process.
+func New(opts Options) (*Core, error) {
+	if err := opts.Config.Validate(); err != nil {
+		return nil, err
 	}
+	cfg := opts.Config
 	c := &Core{
-		connCounter:    0,
+		cfg:            &cfg,
+		connOpts:       opts.Conn,
 		brand:          "SeaLantern",
 		playerRegistry: player.NewPlayerRegistry(),
 		instances:      make(map[string]*gameinstance.GameInstance),
 		commandMgr:     command.NewManager(),
 		eventMgr:       event.New(),
 	}
-	packethandler.InitRegistry(c)
-	packet.InitRegistry()
+	c.connOpts.CompressionThreshold = cfg.Threshold
+	c.connOpts.CompressionLevel = cfg.CompressionLevel
+	c.connOpts.LogPackets = cfg.Logs
+	c.handlers = packethandler.NewRegistry(c)
+	return c, nil
+}
+
+// Init reads ./config.json and returns a server for it, panicking if the
+// file is missing or invalid. With "logs" set it turns on debug logging
+// for the whole process.
+//
+// Deprecated: use config.Load and New, which return errors.
+func Init() *Core {
+	cfg, err := config.Load("./config.json")
+	if err != nil {
+		panic(err)
+	}
+	if cfg.Logs {
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+	}
+	c, err := New(Options{Config: cfg})
+	if err != nil {
+		panic(err)
+	}
 	return c
 }
 
+// Config returns the server's configuration. Treat it as read-only.
+func (c *Core) Config() *config.Config { return c.cfg }
+
 func (c *Core) Start() {
-	ln, err := net.Listen("tcp", config.LanternConfig.ListenAddress)
+	ln, err := net.Listen("tcp", c.cfg.ListenAddress)
 	if err != nil {
-		slog.Error("failed to listen", "addr", config.LanternConfig.ListenAddress, "err", err)
+		slog.Error("failed to listen", "addr", c.cfg.ListenAddress, "err", err)
 		os.Exit(1)
 	}
-	slog.Info("server launched", "addr", config.LanternConfig.ListenAddress)
-	if m := config.LanternConfig.InfoFowarding; (m == config.InfoFowardingBungeeMode || m == config.InfoFowardingBungeeGuardMode) && len(config.LanternConfig.TrustedProxies) == 0 {
+	slog.Info("server launched", "addr", c.cfg.ListenAddress)
+	if m := c.cfg.InfoFowarding; (m == config.InfoFowardingBungeeMode || m == config.InfoFowardingBungeeGuardMode) && len(c.cfg.TrustedProxies) == 0 {
 		slog.Warn("proxy forwarding without trusted_proxies: anyone who can reach the port can use up connection slots; set trusted_proxies or firewall the port")
 	}
 	go c.keepAlive()
@@ -95,7 +135,7 @@ func (c *Core) Start() {
 // checked here, before any goroutine starts, so a flood of connections
 // costs almost nothing once a limit is reached.
 func (c *Core) acceptConn(conn net.Conn, id int) {
-	cfg := &config.LanternConfig
+	cfg := c.cfg
 	addr := remoteAddr(conn)
 	proxied := cfg.InfoFowarding != config.InfoFowardingOfflineMode && cfg.InfoFowarding != ""
 	if proxied && len(cfg.TrustedProxies) > 0 && !cfg.IsTrustedProxy(addr) {
@@ -104,7 +144,7 @@ func (c *Core) acceptConn(conn net.Conn, id int) {
 		return
 	}
 	perIP := cfg.MaxConnectionsPerIP
-	if exemptFromAddressLimits(addr) {
+	if c.exemptFromAddressLimits(addr) {
 		perIP = 0
 	} else if !c.connQuota.allow(limitKey(addr), time.Now(), cfg.ConnectionsPerSecond, cfg.ConnectionBurst) {
 		slog.Debug("refusing connection: connection rate quota", "remote", conn.RemoteAddr().String())
@@ -119,7 +159,7 @@ func (c *Core) acceptConn(conn net.Conn, id int) {
 	}
 	c.conns.Go(func() {
 		defer release()
-		c.handleConnection(socket.NewConn(conn), id)
+		c.handleConnection(socket.NewConnWithOptions(conn, c.connOpts), id)
 	})
 }
 
@@ -314,7 +354,7 @@ func (c *Core) readPacket(conn *socket.Conn) (protocol.PacketIn, error) {
 	if err != nil || !conn.Active() {
 		return pk, err
 	}
-	if !conn.AllowPacket(config.LanternConfig.MaxPacketsPerSecond) {
+	if !conn.AllowPacket(c.cfg.MaxPacketsPerSecond) {
 		slog.Info("disconnecting client: packet rate limit exceeded", "remote", conn.RemoteAddr().String(), "name", conn.Username)
 		// Like every disconnect, keep reading (and discarding) until the
 		// client closes or the grace period ends, so the message is sent.
@@ -326,17 +366,17 @@ func (c *Core) readPacket(conn *socket.Conn) (protocol.PacketIn, error) {
 	}
 	if _, ok := pk.(*packet.PacketLoginStart); ok {
 		addr := remoteAddr(conn)
-		if !exemptFromAddressLimits(addr) && !c.loginQuota.allow(limitKey(addr), time.Now(),
-			config.LanternConfig.LoginsPerSecond, config.LanternConfig.LoginBurst) {
+		if !c.exemptFromAddressLimits(addr) && !c.loginQuota.allow(limitKey(addr), time.Now(),
+			c.cfg.LoginsPerSecond, c.cfg.LoginBurst) {
 			slog.Info("refusing login: login rate quota", "remote", conn.RemoteAddr().String())
 			conn.Disconnect(component.ChatMessage("Too many logins from your address, try again later"))
 			return nil, nil
 		}
 	}
-	if config.LanternConfig.Logs && id != 0x03 {
+	if c.cfg.Logs && id != 0x03 {
 		slog.Debug("packet in", "state", conn.State, "id", id, "type", reflect.TypeOf(pk), "packet", fmt.Sprint(pk))
 	}
-	packethandler.ExecutePacketHandler(conn, pk, id, c.playerRegistry)
+	c.handlers.Execute(conn, pk, id, c.playerRegistry)
 	return pk, nil
 }
 
@@ -400,8 +440,8 @@ func remoteAddr(conn net.Conn) netip.Addr {
 // connections, connection and login quotas) skip addr: a trusted proxy,
 // or anyone in a proxy mode without trusted_proxies, since then every
 // player shares the proxy's address.
-func exemptFromAddressLimits(addr netip.Addr) bool {
-	cfg := &config.LanternConfig
+func (c *Core) exemptFromAddressLimits(addr netip.Addr) bool {
+	cfg := c.cfg
 	if cfg.IsTrustedProxy(addr) {
 		return true
 	}

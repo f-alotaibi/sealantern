@@ -10,6 +10,10 @@
 package main
 
 import (
+	"log/slog"
+	"os"
+
+	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/player"
 	"github.com/f-alotaibi/sealantern/minecraft/player/connplayer"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
@@ -28,7 +32,16 @@ import (
 const platformRadius = 24
 
 func main() {
-	server := sealantern.Init()
+	cfg, err := config.Load("config.json")
+	if err != nil {
+		slog.Error("loading config", "err", err)
+		os.Exit(1)
+	}
+	server, err := sealantern.New(sealantern.Options{Config: cfg})
+	if err != nil {
+		slog.Error("creating server", "err", err)
+		os.Exit(1)
+	}
 
 	lobby := &gameinstance.GameInstance{
 		World:      flatWorld(),

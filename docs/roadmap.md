@@ -42,7 +42,7 @@ Gate is Apache-2.0, so no code is copied)**
 
 **Phase 3: Foundations** (see "Foundations" below)
 
-7. Server options instead of globals.
+7. **Done.** Server options instead of globals.
 8. Lifecycle: `Start(ctx)` / `Shutdown(ctx)`.
 9. Integration tests in `go test`, reusing the probe's normal and
    `-hostile` flows. They are the safety net for Phase 4.
@@ -80,15 +80,13 @@ Fixes need a regression test.
 
 ## Foundations (do these before big features)
 
-- **Server options instead of globals.** `config.LanternConfig` is a global
-  read from `./config.json`, and it panics if the file is missing. Packet
-  and handler registries are package-level maps, so only one server per
-  process is possible. Tunables are package variables or constants
-  (`socket.FlushDelay`, `stream.MaxNBTBytes`, timeouts, queue limit).
-  Target: `sealantern.New(sealantern.Options{...})`, with config-file
-  loading as an optional helper, registries owned by the server, and the
-  tunables as options. `config.Parse` already applies defaults and
-  validates; options would build on it.
+- **Server options instead of globals (done).** Was: `config.LanternConfig` was a global
+  read from `./config.json`, and it panicked if the file was missing. Packet
+  and handler registries were package-level maps, so only one server per
+  process was possible. Now: `sealantern.New(Options{Config, Conn})`,
+  `config.Load`, per-server handler registries and `socket.Options`
+  (flush window, timeouts, queue limit). Frame and NBT size limits stay
+  protocol constants in `stream`.
 - **Lifecycle.** `Start` blocks forever and calls `os.Exit` on listen
   failure. Target: `Start(ctx) error` / `Shutdown(ctx)`, which closes the
   listener, kicks players with a message and stops the goroutines.
@@ -191,7 +189,7 @@ Kept short; the commit messages have the details.
   memory-budgeted NBT from clients. `tools/probe -hostile` replays the
   attacks in CI.
 - **Write path performance.** Packets are coalesced into one write per
-  flush window (`socket.FlushDelay`, 2 ms), broadcasts are encoded once
+  flush window (`socket.Options.FlushDelay`, 2 ms), broadcasts are encoded once
   (`socket.Prepare`), steady-state writes don't allocate, and burst-sized
   buffers are released. In the stress benchmark (200 players, Docker, 2
   cores), server CPU went from 120% in the Jan 2025 version to 30%,

@@ -8,9 +8,9 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/player"
 	"github.com/f-alotaibi/sealantern/minecraft/player/socket"
-	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packethandler"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
@@ -31,9 +31,8 @@ func str(s string) []byte { return append(varint(len(s)), s...) }
 
 // A panic while handling one connection must only drop that connection.
 func TestHandlerPanicOnlyDropsConnection(t *testing.T) {
-	c := &Core{} // no event manager: the status handler panics on Event().Fire
-	packet.InitRegistry()
-	packethandler.InitRegistry(c)
+	c := &Core{cfg: &config.Config{}} // no event manager: the status handler panics on Event().Fire
+	c.handlers = packethandler.NewRegistry(c)
 
 	server, client := net.Pipe()
 	defer client.Close()

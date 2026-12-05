@@ -10,17 +10,26 @@ import (
 	"github.com/f-alotaibi/sealantern/sealantern/server"
 )
 
-var (
-	packets     map[int16]handler.SocketHandler = make(map[int16]handler.SocketHandler)
-	playPackets map[uint8]handler.PlayerHandler = make(map[uint8]handler.PlayerHandler)
-)
+// Registry maps (state, packet ID) to the handlers of one server.
+type Registry struct {
+	packets     map[int16]handler.SocketHandler
+	playPackets map[uint8]handler.PlayerHandler
+}
 
 func packetTypeHash(state types.State, id int) int16 {
 	return int16(id) + (int16(state) << 8)
 }
 
-func InitRegistry(server server.Server) {
-	packets[packetTypeHash(types.HANDSHAKING, 0x00)] = &handlers.HandshakeHandler{}
+// NewRegistry returns the packet handlers bound to server.
+func NewRegistry(server server.Server) *Registry {
+	r := &Registry{
+		packets:     map[int16]handler.SocketHandler{},
+		playPackets: map[uint8]handler.PlayerHandler{},
+	}
+	packets, playPackets := r.packets, r.playPackets
+	packets[packetTypeHash(types.HANDSHAKING, 0x00)] = &handlers.HandshakeHandler{
+		Server: server,
+	}
 	packets[packetTypeHash(types.STATUS, 0x00)] = &handlers.StatusRequestHandler{
 		Server: server,
 	}
@@ -73,9 +82,12 @@ func InitRegistry(server server.Server) {
 	playPackets[0x17] = &handlers.PlayPluginMessageHandler{
 		Server: server,
 	}
+	return r
 }
 
-func ExecutePacketHandler(conn *socket.Conn, packet protocol.Packet, id int, playerRegistry *player.PlayerRegistry) {
+// Execute runs the handler for packet id in the connection's state.
+func (r *Registry) Execute(conn *socket.Conn, packet protocol.Packet, id int, playerRegistry *player.PlayerRegistry) {
+	packets, playPackets := r.packets, r.playPackets
 	if conn.State == types.PLAY {
 		handler, ok := playPackets[uint8(id)]
 		if !ok {

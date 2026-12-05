@@ -11,15 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
 	"github.com/f-alotaibi/sealantern/minecraft/world/metadata"
 	"github.com/f-alotaibi/sealantern/pkg/nbt"
 )
-
-func init() { packet.InitRegistry() }
 
 func varint(v int) []byte {
 	var w stream.ProtocolWriter
@@ -33,11 +30,15 @@ func frame(id int, data ...[]byte) []byte {
 }
 
 // pipe returns a server-side Conn and a function that writes raw bytes from the client.
-func pipe(t *testing.T) (*Conn, func([]byte)) {
+func pipe(t *testing.T, opts ...Options) (*Conn, func([]byte)) {
 	t.Helper()
 	server, client := net.Pipe()
 	t.Cleanup(func() { server.Close(); client.Close() })
-	return NewConn(server), func(b []byte) {
+	o := DefaultOptions()
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	return NewConnWithOptions(server, o), func(b []byte) {
 		go func() {
 			client.SetWriteDeadline(time.Now().Add(time.Second))
 			client.Write(b)
@@ -90,8 +91,7 @@ func TestReadPacketIgnoresTrailingBytes(t *testing.T) {
 }
 
 func TestIdleConnectionTimesOut(t *testing.T) {
-	defer setTimeouts(100*time.Millisecond, time.Second)()
-	c, _ := pipe(t)
+	c, _ := pipe(t, Options{ReadTimeout: 100 * time.Millisecond, WriteTimeout: time.Second})
 	start := time.Now()
 	if _, _, err := c.ReadPacket(); err == nil {
 		t.Fatal("expected a timeout error")
@@ -99,12 +99,6 @@ func TestIdleConnectionTimesOut(t *testing.T) {
 	if waited := time.Since(start); waited > time.Second {
 		t.Fatalf("timed out after %v, want about 100ms", waited)
 	}
-}
-
-func setTimeouts(read, write time.Duration) func() {
-	oldRead, oldWrite := readTimeout, writeTimeout
-	readTimeout, writeTimeout = read, write
-	return func() { readTimeout, writeTimeout = oldRead, oldWrite }
 }
 
 // The client side of a net.Pipe never reads, so every write would block.
@@ -130,10 +124,9 @@ func TestWritePacketDoesNotBlockOnSlowClient(t *testing.T) {
 }
 
 func TestSlowClientIsDroppedWhenQueueIsFull(t *testing.T) {
-	defer setMaxQueued(64)()
 	server, client := net.Pipe()
 	defer client.Close()
-	c := NewConn(server)
+	c := NewConnWithOptions(server, Options{MaxQueuedBytes: 64})
 	defer c.Close()
 
 	for range 20 { // 20 pings are far more than 64 bytes
@@ -154,12 +147,6 @@ func TestSlowClientIsDroppedWhenQueueIsFull(t *testing.T) {
 	}
 }
 
-func setMaxQueued(n int64) func() {
-	old := maxQueuedBytes
-	maxQueuedBytes = n
-	return func() { maxQueuedBytes = old }
-}
-
 func TestWritePacketReturnsEncodingError(t *testing.T) {
 	server, client := net.Pipe()
 	defer client.Close()
@@ -172,13 +159,10 @@ func TestWritePacketReturnsEncodingError(t *testing.T) {
 }
 
 func TestWritePacketCompressedRoundTrip(t *testing.T) {
-	old := config.LanternConfig.Threshold
-	config.LanternConfig.Threshold = 64
-	defer func() { config.LanternConfig.Threshold = old }()
 
 	server, client := net.Pipe()
 	defer client.Close()
-	c := NewConn(server)
+	c := NewConnWithOptions(server, Options{CompressionThreshold: 64, CompressionLevel: -1})
 	defer c.Close()
 	c.Compression = true
 
@@ -340,15 +324,8 @@ func (discardConn) SetReadDeadline(time.Time) error  { return nil }
 func (discardConn) Close() error                     { return nil }
 func (discardConn) RemoteAddr() net.Addr             { return &net.TCPAddr{} }
 
-func setFlushDelay(d time.Duration) func() {
-	old := FlushDelay
-	FlushDelay = d
-	return func() { FlushDelay = old }
-}
-
 func TestWritePacketSteadyStateAllocations(t *testing.T) {
-	defer setFlushDelay(0)()
-	c := NewConn(discardConn{})
+	c := NewConnWithOptions(discardConn{}, Options{FlushDelay: -1})
 	defer c.Close()
 	p := &packet.PacketPlayEntityRelativeMove{EntityID: 7, DeltaX: 1, DeltaY: 2, DeltaZ: 3, OnGround: true}
 	for range 100 { // warm up the reusable buffers
@@ -361,10 +338,9 @@ func TestWritePacketSteadyStateAllocations(t *testing.T) {
 
 // Packets sent within the flush window go out in one write.
 func TestFlushWindowCoalescesWrites(t *testing.T) {
-	defer setFlushDelay(50 * time.Millisecond)()
 	fc := &countingConn{release: make(chan struct{})}
 	close(fc.release)
-	c := NewConn(fc)
+	c := NewConnWithOptions(fc, Options{FlushDelay: 50 * time.Millisecond})
 	defer c.Close()
 	for i := range 10 {
 		c.WritePacket(&packet.PacketStatusPing{Time: uint64(i)})
@@ -383,10 +359,9 @@ func TestFlushWindowCoalescesWrites(t *testing.T) {
 
 // A disconnect must not wait for the flush window.
 func TestDisconnectIsNotDelayedByFlushWindow(t *testing.T) {
-	defer setFlushDelay(10 * time.Second)()
 	server, cl := net.Pipe()
 	defer cl.Close()
-	c := NewConn(server)
+	c := NewConnWithOptions(server, Options{FlushDelay: 10 * time.Second})
 	defer c.Close()
 	c.State = types.PLAY
 	start := time.Now()
@@ -403,10 +378,6 @@ func TestDisconnectIsNotDelayedByFlushWindow(t *testing.T) {
 // A prepared packet is encoded once, when prepared, and sends exactly the
 // bytes WritePacket would, with or without compression.
 func TestPreparedMatchesWritePacket(t *testing.T) {
-	defer setFlushDelay(0)()
-	old := config.LanternConfig.Threshold
-	config.LanternConfig.Threshold = 64
-	defer func() { config.LanternConfig.Threshold = old }()
 
 	for _, compressed := range []bool{false, true} {
 		for _, msg := range []string{"short", strings.Repeat("long enough to compress ", 20)} {
@@ -414,8 +385,8 @@ func TestPreparedMatchesWritePacket(t *testing.T) {
 			prepared := Prepare(p)
 			p.Response = "changed after prepare"
 
-			want := sent(t, compressed, func(c *Conn) { c.WritePacket(&packet.PacketStatusResponse{Response: msg}) })
-			got := sent(t, compressed, func(c *Conn) {
+			want := sent(t, compressed, Options{FlushDelay: -1, CompressionThreshold: 64, CompressionLevel: -1}, func(c *Conn) { c.WritePacket(&packet.PacketStatusResponse{Response: msg}) })
+			got := sent(t, compressed, Options{FlushDelay: -1, CompressionThreshold: 64, CompressionLevel: -1}, func(c *Conn) {
 				if err := c.WritePrepared(prepared); err != nil {
 					t.Fatal(err)
 				}
@@ -428,11 +399,11 @@ func TestPreparedMatchesWritePacket(t *testing.T) {
 }
 
 // sent returns the bytes a connection writes for one call of write.
-func sent(t *testing.T, compressed bool, write func(*Conn)) []byte {
+func sent(t *testing.T, compressed bool, opts Options, write func(*Conn)) []byte {
 	t.Helper()
 	fc := &countingConn{release: make(chan struct{})}
 	close(fc.release)
-	c := NewConn(fc)
+	c := NewConnWithOptions(fc, opts)
 	defer c.Close()
 	c.Compression = compressed
 	write(c)
@@ -453,8 +424,7 @@ func sent(t *testing.T, compressed bool, write func(*Conn)) []byte {
 // A connection must not keep buffers sized for its largest burst (the
 // chunk data sent at join) for the rest of its life.
 func TestBuffersShrinkAfterBurst(t *testing.T) {
-	defer setFlushDelay(0)()
-	c := NewConn(discardConn{})
+	c := NewConnWithOptions(discardConn{}, Options{FlushDelay: -1})
 	defer c.Close()
 
 	c.WritePacket(&packet.PacketStatusResponse{Response: strings.Repeat("x", 200<<10)})
@@ -537,13 +507,12 @@ func TestUnreadBytesAreLogged(t *testing.T) {
 // allocations). With a size hint and pooled large buffers, steady state
 // costs little more than the one copy into the send buffer.
 func TestLargePacketEncodingAllocations(t *testing.T) {
-	defer setFlushDelay(0)()
 	data := bytes.Repeat([]byte{1}, 64<<10)
 	bulk := &packet.PacketPlayMapChunkBulk{Skylight: true}
 	for i := range 16 { // 16 chunks of 64 KiB: about 1 MiB
 		bulk.Packets = append(bulk.Packets, packet.PacketPlayChunkData{X: int32(i), Data: data})
 	}
-	c := NewConn(discardConn{})
+	c := NewConnWithOptions(discardConn{}, Options{FlushDelay: -1})
 	defer c.Close()
 	for range 3 {
 		c.WritePacket(bulk) // warm up
