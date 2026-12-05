@@ -42,6 +42,8 @@ type Core struct {
 	instances      map[string]*gameinstance.GameInstance
 	commandMgr     *command.Manager
 	eventMgr       event.Manager
+	limits         connLimiter
+	conns          sync.WaitGroup // connections being served
 }
 
 func Init() *Core {
@@ -77,10 +79,64 @@ func (c *Core) Start() {
 			slog.Error("failed to accept connection", "err", err)
 		} else {
 			c.connCounter += 1
-			socketConn := socket.NewConn(conn)
-			go c.handleConnection(socketConn, c.connCounter)
+			c.acceptConn(conn, c.connCounter)
 		}
 	}
+}
+
+// acceptConn applies the connection limits, then serves conn. Limits are
+// checked here, before any goroutine starts, so a flood of connections
+// costs almost nothing once a limit is reached.
+func (c *Core) acceptConn(conn net.Conn, id int) {
+	cfg := &config.LanternConfig
+	ip, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
+	perIP := cfg.MaxConnectionsPerIP
+	if cfg.InfoFowarding != config.InfoFowardingOfflineMode && cfg.InfoFowarding != "" {
+		perIP = 0 // behind a proxy, every player has the proxy's address
+	}
+	release, ok := c.limits.acquire(ip, cfg.MaxConnections, perIP)
+	if !ok {
+		slog.Debug("refusing connection: limit reached", "remote", conn.RemoteAddr().String())
+		conn.Close()
+		return
+	}
+	c.conns.Go(func() {
+		defer release()
+		c.handleConnection(socket.NewConn(conn), id)
+	})
+}
+
+// connLimiter counts open connections in total and per IP address.
+type connLimiter struct {
+	mu    sync.Mutex
+	total int
+	perIP map[string]int
+}
+
+// acquire reserves a slot for a connection from ip; a limit of 0 is
+// unlimited. The returned release frees exactly what was reserved.
+func (l *connLimiter) acquire(ip string, maxTotal, maxPerIP int) (release func(), ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if maxTotal > 0 && l.total >= maxTotal {
+		return nil, false
+	}
+	if maxPerIP > 0 && l.perIP[ip] >= maxPerIP {
+		return nil, false
+	}
+	if l.perIP == nil {
+		l.perIP = map[string]int{}
+	}
+	l.total++
+	l.perIP[ip]++
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.total--
+		if l.perIP[ip]--; l.perIP[ip] == 0 {
+			delete(l.perIP, ip)
+		}
+	}, true
 }
 
 func (c *Core) SetBrand(brand string) {

@@ -44,7 +44,29 @@ Connect with a 1.8.x client to `localhost`. Settings are read from
 | `listen_address` | address to bind, e.g. `:25565` |
 | `logs` | enable debug logging, including packet traces |
 | `enable_compression`, `compression_threshold`, `compression_level` | protocol compression |
-| `info_fowarding` | `offline` or `bungee` (BungeeCord IP forwarding) |
+| `info_fowarding` | `offline`, `bungee` (BungeeCord IP forwarding) or `bungeeguard` (forwarding protected by a secret token) |
+| `bungeeguard_tokens` | tokens accepted in `bungeeguard` mode; list several to rotate them |
+| `max_connections` | open connections allowed in total (default 1000, `0` = unlimited) |
+| `max_connections_per_ip` | open connections allowed from one IP (default 8, `0` = unlimited); not applied in proxy modes, where every player has the proxy's IP |
+
+Missing keys get their defaults. A connection over a limit is closed immediately.
+
+### Running behind BungeeCord
+
+In `bungee` mode the server trusts the player name, UUID, IP and skin that
+the connecting side forwards. **Anyone who can reach the server's port
+directly can therefore join as anyone.** Either firewall the port so only
+the proxy can connect, or use `bungeeguard`:
+
+1. Install [BungeeGuard](https://github.com/lucko/BungeeGuard) on the proxy
+   (or use Velocity's `bungeeguard` forwarding mode). It adds a secret token
+   to the forwarded data.
+2. Set `"info_fowarding": "bungeeguard"` and put that token in
+   `"bungeeguard_tokens"`.
+
+Logins without a valid token are rejected and logged, and the token is
+removed from the player's profile so it never reaches other clients.
+Firewalling the port is still a good idea.
 
 ## Using it
 

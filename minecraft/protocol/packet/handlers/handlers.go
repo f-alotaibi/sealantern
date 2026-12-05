@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/json"
 	"log/slog"
@@ -38,7 +39,7 @@ func (h *HandshakeHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) {
 		p.Disconnect(nil)
 		return
 	}
-	if config.LanternConfig.InfoFowarding == config.InfoFowardingBungeeMode {
+	if forwarding() {
 		split := strings.Split(packet.Address, "\x00")
 		if (len(split) == 3 && split[2] != "") || len(split) == 4 {
 			p.ProxyData = split
@@ -46,6 +47,43 @@ func (h *HandshakeHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) {
 	}
 	p.State = packet.State
 	p.Protocol = int32(packet.Protocol)
+}
+
+// forwarding reports whether player data is forwarded by a BungeeCord proxy.
+func forwarding() bool {
+	m := config.LanternConfig.InfoFowarding
+	return m == config.InfoFowardingBungeeMode || m == config.InfoFowardingBungeeGuardMode
+}
+
+// bungeeGuardProperty is the profile property BungeeGuard adds to the
+// forwarded data, holding the proxy's secret token.
+const bungeeGuardProperty = "bungeeguard-token"
+
+// checkBungeeGuard reports whether properties hold exactly one BungeeGuard
+// token and it is one of tokens, and returns the properties without it so
+// the secret never reaches clients (properties are sent with skins).
+func checkBungeeGuard(properties []profile.Property, tokens []string) ([]profile.Property, bool) {
+	var token string
+	found := 0
+	rest := make([]profile.Property, 0, len(properties))
+	for _, prop := range properties {
+		if prop.Name == bungeeGuardProperty {
+			token = prop.Value
+			found++
+			continue
+		}
+		rest = append(rest, prop)
+	}
+	if found != 1 {
+		return nil, false
+	}
+	valid := false
+	for _, t := range tokens {
+		if subtle.ConstantTimeCompare([]byte(token), []byte(t)) == 1 {
+			valid = true
+		}
+	}
+	return rest, valid
 }
 
 // validUsername reports whether name is a valid 1.8 username:
@@ -147,7 +185,7 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 
 	p.Username = loginStartPacket.Username
 	var playerProfile *profile.PlayerProfile
-	if config.LanternConfig.InfoFowarding == config.InfoFowardingBungeeMode {
+	if forwarding() {
 		if p.ProxyData == nil {
 			p.Disconnect(component.ChatMessage("If you wish to use IP forwarding, please enable it in your BungeeCord config as well!"))
 			return
@@ -165,15 +203,22 @@ func (h *LoginStartHandler) Handle(p *socket.Conn, protoPacket protocol.Packet) 
 			UUID: p.UUID,
 			Name: p.Username,
 		}
+		var properties []profile.Property
 		if len(proxyData) == 4 {
-			// Spoofing properties
-			var properties []profile.Property
 			if err := json.Unmarshal([]byte(proxyData[3]), &properties); err != nil {
-				p.Disconnect(component.ChatMessage("Unable to retrive properties"))
+				p.Disconnect(component.ChatMessage("Unable to retrieve properties"))
 				return
 			}
-			playerProfile.Properties = properties
 		}
+		if config.LanternConfig.InfoFowarding == config.InfoFowardingBungeeGuardMode {
+			var ok bool
+			if properties, ok = checkBungeeGuard(properties, config.LanternConfig.BungeeGuardTokens); !ok {
+				slog.Warn("rejected forwarded login: missing or invalid BungeeGuard token", "remote", p.RemoteAddr().String(), "name", p.Username)
+				p.Disconnect(component.ChatMessage("Unable to authenticate"))
+				return
+			}
+		}
+		playerProfile.Properties = properties
 	} else {
 		p.UUID = uuidutil.GenerateOfflineUUID(p.Username)
 		playerProfile = &profile.PlayerProfile{

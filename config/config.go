@@ -2,7 +2,10 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
+	"slices"
 )
 
 type Config struct {
@@ -12,6 +15,62 @@ type Config struct {
 	Threshold        int               `json:"compression_threshold"`
 	CompressionLevel int               `json:"compression_level"`
 	InfoFowarding    InfoFowardingType `json:"info_fowarding"`
+
+	// MaxConnections limits open connections in total; 0 is unlimited.
+	MaxConnections int `json:"max_connections"`
+	// MaxConnectionsPerIP limits open connections from one IP address; 0
+	// is unlimited. It does not apply in bungee and bungeeguard modes,
+	// where every player connects from the proxy's address.
+	MaxConnectionsPerIP int `json:"max_connections_per_ip"`
+	// BungeeGuardTokens are the tokens accepted in bungeeguard mode (more
+	// than one allows rotating them).
+	BungeeGuardTokens []string `json:"bungeeguard_tokens"`
+}
+
+const (
+	DefaultMaxConnections      = 1000
+	DefaultMaxConnectionsPerIP = 8
+)
+
+// Default returns the configuration used for keys missing from config.json.
+func Default() Config {
+	return Config{
+		ListenAddress:       ":25565",
+		Threshold:           256,
+		CompressionLevel:    -1,
+		InfoFowarding:       InfoFowardingOfflineMode,
+		MaxConnections:      DefaultMaxConnections,
+		MaxConnectionsPerIP: DefaultMaxConnectionsPerIP,
+	}
+}
+
+// Parse reads a config.json document. Keys it doesn't contain keep their
+// Default values; an explicit 0 limit means unlimited.
+func Parse(data []byte) (Config, error) {
+	c := Default()
+	if err := json.Unmarshal(data, &c); err != nil {
+		return Config{}, err
+	}
+	return c, c.validate()
+}
+
+func (c Config) validate() error {
+	switch c.InfoFowarding {
+	case InfoFowardingOfflineMode, InfoFowardingBungeeMode:
+	case InfoFowardingBungeeGuardMode:
+		if len(c.BungeeGuardTokens) == 0 {
+			return errors.New("info_fowarding is bungeeguard but bungeeguard_tokens is empty")
+		}
+		if slices.Contains(c.BungeeGuardTokens, "") {
+			return errors.New("bungeeguard_tokens contains an empty token")
+		}
+	default:
+		return fmt.Errorf("unknown info_fowarding %q (want offline, bungee or bungeeguard)", c.InfoFowarding)
+	}
+	if c.MaxConnections < 0 || c.MaxConnectionsPerIP < 0 {
+		return errors.New("connection limits must be 0 (unlimited) or positive")
+	}
+	return nil
 }
 
 type InfoFowardingType string
@@ -19,6 +78,10 @@ type InfoFowardingType string
 const (
 	InfoFowardingOfflineMode InfoFowardingType = "offline"
 	InfoFowardingBungeeMode  InfoFowardingType = "bungee"
+	// InfoFowardingBungeeGuardMode is bungee forwarding plus a secret token
+	// the proxy adds (the BungeeGuard plugin), so only the proxy can log
+	// players in even if the server's port is reachable.
+	InfoFowardingBungeeGuardMode InfoFowardingType = "bungeeguard"
 )
 
 var (
@@ -30,8 +93,10 @@ func InitConfig() (err error) {
 	if err != nil {
 		panic(err)
 	}
-	if err := json.Unmarshal(file, &LanternConfig); err != nil {
-		panic(err)
+	c, err := Parse(file)
+	if err != nil {
+		panic(fmt.Errorf("config.json: %w", err))
 	}
+	LanternConfig = c
 	return
 }

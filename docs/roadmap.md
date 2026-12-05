@@ -17,15 +17,6 @@ Fixes need a regression test.
    synchronisation. These races are not fatal but can produce torn or
    stale values. The proper fix is "Instance ownership" below, which also
    lets the interim locks go.
-2. **No connection limits.** Each connection's memory is bounded (frames
-   ≤ 2 MiB, client NBT ≤ 2 MiB estimated, send queue ≤ 8 MiB), but nothing
-   limits how many connections one IP, or everyone together, may open.
-   Add per-IP and global limits, plus a cap on connections still in
-   handshake or login.
-3. **BungeeCord forwarding is trusted from anyone.** With
-   `info_fowarding: bungee`, any client that reaches the port can claim any
-   UUID, IP and skin. Document that the server must be firewalled so only
-   the proxy can connect, and consider an optional shared-secret check.
 
 ## Foundations (do these before big features)
 
@@ -36,7 +27,8 @@ Fixes need a regression test.
   (`socket.FlushDelay`, `stream.MaxNBTBytes`, timeouts, queue limit).
   Target: `sealantern.New(sealantern.Options{...})`, with config-file
   loading as an optional helper, registries owned by the server, and the
-  tunables as options.
+  tunables as options. `config.Parse` already applies defaults and
+  validates; options would build on it.
 - **Lifecycle.** `Start` blocks forever and calls `os.Exit` on listen
   failure. Target: `Start(ctx) error` / `Shutdown(ctx)`, which closes the
   listener, kicks players with a message and stops the goroutines.
@@ -143,7 +135,12 @@ Kept short; the commit messages have the details.
   buffers are released. In the stress benchmark (200 players, Docker, 2
   cores), server CPU went from 120% in the Jan 2025 version to 30%,
   delivering all traffic (vs 83%) at similar memory.
+- **Connection limits and BungeeGuard.** `max_connections` and
+  `max_connections_per_ip` (configurable, checked at accept time), and a
+  `bungeeguard` forwarding mode that rejects forwarded logins without a
+  valid proxy token. The README documents firewalling plain `bungee` mode.
 - **World fixes.** World maps are safe for concurrent use; block changes
   invalidate cached chunk data (no more ghost blocks); `Map.Copy` no longer
   shares block palettes with the original; entity IDs are unique under
-  concurrency; negative coordinates and out-of-range Y work.
+  concurrency; negative coordinates and out-of-range Y work. The instance
+  list and each player's chunk set no longer race fatally.

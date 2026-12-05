@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/player"
-	"github.com/f-alotaibi/sealantern/minecraft/player/socket"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packethandler"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
@@ -67,6 +67,7 @@ func testServer(t *testing.T) (*Core, string) {
 		}
 		mu.Unlock()
 		wg.Wait()
+		c.conns.Wait()
 	})
 	wg.Go(func() {
 		for n := 1; ; n++ {
@@ -77,7 +78,7 @@ func testServer(t *testing.T) (*Core, string) {
 			mu.Lock()
 			conns = append(conns, conn)
 			mu.Unlock()
-			wg.Go(func() { c.handleConnection(socket.NewConn(conn), n) })
+			c.acceptConn(conn, n)
 		}
 	})
 	return c, ln.Addr().String()
@@ -269,4 +270,122 @@ func waitFor(t *testing.T, cond func() bool, msg string) {
 		}
 	}
 	t.Fatal(msg)
+}
+
+// withConfig changes the global config for one test.
+func withConfig(t *testing.T, change func(*config.Config)) {
+	t.Helper()
+	old := config.LanternConfig
+	change(&config.LanternConfig)
+	t.Cleanup(func() { config.LanternConfig = old })
+}
+
+// rejected reports whether the server closes a fresh connection without
+// it sending anything (the limits act at accept time).
+func rejected(cl *client) bool {
+	cl.conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	_, err := cl.conn.Read(make([]byte, 1))
+	var ne net.Error
+	return !(errors.As(err, &ne) && ne.Timeout())
+}
+
+func TestPerIPConnectionLimit(t *testing.T) {
+	withConfig(t, func(c *config.Config) { c.MaxConnectionsPerIP = 2 })
+	_, addr := testServer(t)
+	first, second := dial(t, addr), dial(t, addr)
+	if third := dial(t, addr); !rejected(third) {
+		t.Fatal("third connection from one IP was accepted")
+	}
+	if rejected(first) || rejected(second) {
+		t.Fatal("connections within the limit were closed")
+	}
+	first.conn.Close()
+	time.Sleep(100 * time.Millisecond)
+	if again := dial(t, addr); rejected(again) {
+		t.Fatal("a slot freed by a closed connection was not reused")
+	}
+}
+
+func TestGlobalConnectionLimit(t *testing.T) {
+	withConfig(t, func(c *config.Config) { c.MaxConnections = 1 })
+	_, addr := testServer(t)
+	dial(t, addr)
+	if second := dial(t, addr); !rejected(second) {
+		t.Fatal("connection beyond the global limit was accepted")
+	}
+}
+
+// Behind a proxy every player connects from the proxy's IP.
+func TestPerIPLimitIgnoredBehindProxy(t *testing.T) {
+	withConfig(t, func(c *config.Config) {
+		c.MaxConnectionsPerIP = 1
+		c.InfoFowarding = config.InfoFowardingBungeeMode
+	})
+	_, addr := testServer(t)
+	dial(t, addr)
+	if second := dial(t, addr); rejected(second) {
+		t.Fatal("per-IP limit applied to a proxy's connections")
+	}
+}
+
+func forwardedHandshake(cl *client, uuidHex, properties string) {
+	address := "localhost\x00203.0.113.7\x00" + uuidHex
+	if properties != "" {
+		address += "\x00" + properties
+	}
+	cl.send(frame(0x00, varint(47), str(address), []byte{0x63, 0xdd}, varint(2)))
+}
+
+const forwardedUUID = "069a79f444e94726a5befca90e38aaf5"
+
+func TestBungeeGuardAcceptsValidToken(t *testing.T) {
+	withConfig(t, func(c *config.Config) {
+		c.InfoFowarding = config.InfoFowardingBungeeGuardMode
+		c.BungeeGuardTokens = []string{"old-token", "s3cret"}
+	})
+	c, addr := testServer(t)
+	cl := dial(t, addr)
+	forwardedHandshake(cl, forwardedUUID,
+		`[{"name":"textures","value":"skin"},{"name":"bungeeguard-token","value":"s3cret"}]`)
+	cl.send(frame(0x00, str("Guarded")))
+	cl.until(0x01) // Join Game
+
+	players := c.GetPlayerRegistry().GetPlayers()
+	if len(players) != 1 {
+		t.Fatalf("%d players registered", len(players))
+	}
+	props := players[0].Profile().Properties
+	if len(props) != 1 || props[0].Name != "textures" {
+		t.Errorf("profile properties = %+v; want only textures, with the token removed", props)
+	}
+}
+
+func TestBungeeGuardRejectsBadTokens(t *testing.T) {
+	withConfig(t, func(c *config.Config) {
+		c.InfoFowarding = config.InfoFowardingBungeeGuardMode
+		c.BungeeGuardTokens = []string{"s3cret"}
+	})
+	c, addr := testServer(t)
+	for name, props := range map[string]string{
+		"no properties": "",
+		"no token":      `[{"name":"textures","value":"skin"}]`,
+		"wrong token":   `[{"name":"bungeeguard-token","value":"guess"}]`,
+		"two tokens":    `[{"name":"bungeeguard-token","value":"s3cret"},{"name":"bungeeguard-token","value":"s3cret"}]`,
+		"not json":      `not json`,
+	} {
+		cl := dial(t, addr)
+		forwardedHandshake(cl, forwardedUUID, props)
+		cl.send(frame(0x00, str("Guarded")))
+		id, _, err := cl.next()
+		if err != nil || id != 0x00 {
+			t.Errorf("%s: first packet id=%#x err=%v; want login disconnect", name, id, err)
+			continue
+		}
+		if !cl.closed() {
+			t.Errorf("%s: connection not closed", name)
+		}
+	}
+	if n := len(c.GetPlayerRegistry().GetPlayers()); n != 0 {
+		t.Fatalf("%d players registered", n)
+	}
 }

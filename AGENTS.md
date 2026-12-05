@@ -107,8 +107,10 @@ scripts/smoke.sh       Used by `make smoke` and CI
 
 ## How it works
 
-**Connection lifecycle.** `Core.Start` accepts TCP connections and runs
-`handleConnection` in a goroutine per connection. It loops
+**Connection lifecycle.** `Core.Start` accepts TCP connections. Then
+`acceptConn` applies `max_connections` and `max_connections_per_ip`
+(closing excess connections at once) and runs `handleConnection` in a
+goroutine per connection. It loops
 `Conn.ReadPacket`, which reads one whole frame with `stream.ReadFrame`.
 That function enforces vanilla's size limits and decompresses the frame
 after Set Compression. `ReadPacket` then looks up the packet type by
@@ -124,7 +126,9 @@ get the `*connplayer.ConnectedPlayer`, looked up by the connection's UUID.
 (login), and anything else closes the connection. `LoginStartHandler`
 checks the protocol version (47) and the username (1–16 of
 `[A-Za-z0-9_]`). It then assigns the UUID: an offline UUID, or the
-BungeeCord-forwarded one when `info_fowarding` is `bungee`. Next it fires
+BungeeCord-forwarded one when `info_fowarding` is `bungee` or
+`bungeeguard`. In `bungeeguard` mode the forwarded properties must hold
+exactly one valid `bungeeguard-token`, which is then stripped. Next it fires
 `PlayerPreLoginEvent`, and a deny disconnects the client and stops the login.
 If the same UUID is already online, it kicks that session and waits for it
 to be cleaned up, as vanilla does. Only then does it send Set Compression
