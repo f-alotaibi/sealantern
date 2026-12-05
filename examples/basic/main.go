@@ -52,7 +52,7 @@ func main() {
 	// The server does not broadcast chat by itself.
 	event.Subscribe(server.Event(), 0, func(e *events.PlayerChatEvent) {
 		msg := component.ChatMessage("<" + e.Player.Username() + "> " + e.Message)
-		for _, p := range server.GetPlayerRegistry().GetPlayers() {
+		for p := range server.GetPlayerRegistry().All() {
 			p.SendMessage(msg)
 		}
 	})

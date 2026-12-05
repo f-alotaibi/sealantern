@@ -425,7 +425,7 @@ func (h *PlayEntityActionHandler) Handle(p *connplayer.ConnectedPlayer, protoPac
 			EntityID: p.ID(),
 			Metadata: p.GetMetadata(),
 		}
-		for _, player := range instance.Players.GetPlayers() {
+		for player := range instance.Players.All() {
 			if player.UUID() != p.UUID() {
 				player.WritePacket(metaDataPacket)
 			}
@@ -437,7 +437,7 @@ func (h *PlayEntityActionHandler) Handle(p *connplayer.ConnectedPlayer, protoPac
 			EntityID: p.ID(),
 			Metadata: p.GetMetadata(),
 		}
-		for _, player := range instance.Players.GetPlayers() {
+		for player := range instance.Players.All() {
 			if player.UUID() != p.UUID() {
 				player.WritePacket(metaDataPacket)
 			}
@@ -455,7 +455,7 @@ func (h *PlaySwingArmHandler) Handle(p *connplayer.ConnectedPlayer, protoPacket 
 		EntityID:  p.ID(),
 		Animation: types.SwingArm,
 	}
-	for _, player := range instance.Players.GetPlayers() {
+	for player := range instance.Players.All() {
 		if player.UUID() != p.UUID() {
 			player.WritePacket(animationPacket)
 		}
@@ -517,7 +517,7 @@ func (h *PlayClientSettingsHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 					metadata.MetadataPlayerSkinFlags: uint8(clientSettingsPacket.ClientSettings.DisplayedSkinParts),
 				},
 			}
-			for _, player := range instance.Players.GetPlayers() {
+			for player := range instance.Players.All() {
 				if p.UUID() == player.UUID() {
 					continue
 				}
@@ -693,7 +693,7 @@ func (h *PlayPlayerDiggingHandler) Handle(p *connplayer.ConnectedPlayer, protoPa
 			Type:     0,
 		}
 		instance.World.SetBlockByID(diggingPacket.Location.X, diggingPacket.Location.Y, diggingPacket.Location.Z, 0)
-		for _, player := range instance.Players.GetPlayers() {
+		for player := range instance.Players.All() {
 			player.WritePacket(blockChangePacket)
 		}
 	} else if diggingPacket.Status == types.ShootArrowOrFinishEating {
@@ -720,7 +720,7 @@ func (h *PlayPlayerDiggingHandler) Handle(p *connplayer.ConnectedPlayer, protoPa
 				}
 				p.BowCharge = 0
 			}
-			for _, player := range instance.Players.GetPlayers() {
+			for player := range instance.Players.All() {
 				if player.UUID() != p.UUID() {
 					player.WritePacket(metadataPacket)
 				}
@@ -779,7 +779,7 @@ func (h *PlayBlockPlacementHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 				time.Sleep(time.Millisecond * 100)
 			}
 		}()
-		for _, player := range instance.Players.GetPlayers() {
+		for player := range instance.Players.All() {
 			if player.UUID() != p.UUID() {
 				player.WritePacket(removeBlockingPacket)
 				go func(player *connplayer.ConnectedPlayer) {
@@ -836,7 +836,7 @@ func (h *PlayHeldItemChangeHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 		Slot:     types.EquipmentSlotHeldItem,
 		Item:     p.PlayerInventory().GetHeldItem(),
 	}
-	for _, player := range instance.Players.GetPlayers() {
+	for player := range instance.Players.All() {
 		if player.UUID() != p.UUID() {
 			player.WritePacket(entityEquipmentPacket)
 		}

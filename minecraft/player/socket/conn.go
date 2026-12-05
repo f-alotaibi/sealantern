@@ -85,9 +85,10 @@ const flushBytes = 64 << 10
 // disconnectGrace is how long a disconnected client may keep its side open.
 const disconnectGrace = time.Second
 
-// maxRetainedBatch is the largest write buffer a connection keeps between
-// writes; a bigger one from a burst is released instead of held forever.
-const maxRetainedBatch = 256 << 10
+// maxRetainedBuffer is the largest buffer a connection keeps between
+// packets; one grown by a burst (chunk data at join) is released instead
+// of held for the connection's lifetime.
+const maxRetainedBuffer = 16 << 10
 
 func NewConn(conn net.Conn) *Conn {
 	c := &Conn{
@@ -128,7 +129,11 @@ func (c *Conn) writePacketLocked(packetOut protocol.PacketOut) error {
 	if config.LanternConfig.Logs && id != 0x26 {
 		slog.Debug("packet out", "id", id, "type", reflect.TypeOf(packetOut), "packet", fmt.Sprint(packetOut))
 	}
-	return c.enqueue(body, nil)
+	err = c.enqueue(body, nil)
+	if c.scratch.Cap() > maxRetainedBuffer {
+		c.scratch = stream.ProtocolWriter{}
+	}
+	return err
 }
 
 // enqueue appends a frame to the pending buffer and wakes the writer:
@@ -326,7 +331,7 @@ func (c *Conn) writeLoop() {
 				c.Close()
 				return
 			}
-			if cap(batch) > maxRetainedBatch {
+			if cap(batch) > maxRetainedBuffer {
 				batch = nil
 			}
 		}

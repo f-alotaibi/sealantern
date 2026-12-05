@@ -126,7 +126,7 @@ func (instance *GameInstance) QuitPlayer(p *connplayer.ConnectedPlayer) error {
 	}
 	packetDestroyEntities.EntityIDs = append(packetDestroyEntities.EntityIDs, p.ID())
 	listItem, destroy := socket.Prepare(packetPlayerListItem), socket.Prepare(packetDestroyEntities)
-	for _, player := range instance.Players.GetPlayers() {
+	for player := range instance.Players.All() {
 		player.WritePrepared(listItem)
 		player.WritePrepared(destroy)
 	}
@@ -176,7 +176,7 @@ func (instance *GameInstance) MovePlayer(p *connplayer.ConnectedPlayer, from wor
 	if headRotationPacket != nil {
 		headRotation = socket.Prepare(headRotationPacket)
 	}
-	for _, player := range instance.Players.GetPlayers() {
+	for player := range instance.Players.All() {
 		if player.UUID() != p.UUID() {
 			player.WritePrepared(move)
 			if headRotation != nil {

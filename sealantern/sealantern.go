@@ -118,7 +118,7 @@ func (c *Core) keepAlive() {
 	for {
 		id := int(r.Int31())
 		keepalive.Identifier = id
-		for _, player := range c.playerRegistry.GetPlayers() {
+		for player := range c.playerRegistry.All() {
 			if player.Conn.State == types.PLAY {
 				player.Conn.ExpectKeepAlive(id)
 				player.WritePacket(keepalive)
@@ -243,7 +243,7 @@ func (c *Core) SwitchToInstance(p *connplayer.ConnectedPlayer, newInstance *game
 	}
 	instance.QuitPlayer(p)
 	entries := make([]types.PlayerListEntry, 0)
-	for _, oldInstancePlayers := range instance.Players.GetPlayers() {
+	for oldInstancePlayers := range instance.Players.All() {
 		entries = append(entries, types.PlayerListEntry{
 			Profile: *oldInstancePlayers.Profile(),
 		})

@@ -447,3 +447,30 @@ func sent(t *testing.T, compressed bool, write func(*Conn)) []byte {
 	defer fc.mu.Unlock()
 	return bytes.Clone(fc.data.Bytes())
 }
+
+// A connection must not keep buffers sized for its largest burst (the
+// chunk data sent at join) for the rest of its life.
+func TestBuffersShrinkAfterBurst(t *testing.T) {
+	defer setFlushDelay(0)()
+	c := NewConn(discardConn{})
+	defer c.Close()
+
+	c.WritePacket(&packet.PacketStatusResponse{Response: strings.Repeat("x", 200<<10)})
+	for range 50 {
+		c.WritePacket(&packet.PacketStatusPing{Time: 1})
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+
+	c.writeMu.Lock()
+	scratch := c.scratch.Cap()
+	c.writeMu.Unlock()
+	c.outMu.Lock()
+	pending := cap(c.pending)
+	c.outMu.Unlock()
+	const limit = 16 << 10
+	if scratch > limit || pending > limit {
+		t.Errorf("after a 200 KiB burst, scratch=%d KiB pending=%d KiB retained; want at most %d KiB each",
+			scratch>>10, pending>>10, limit>>10)
+	}
+}
