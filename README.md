@@ -75,7 +75,7 @@ server.Start()
 
 ```sh
 make check   # gofmt, go vet, go fix -diff, go test -race (what CI runs)
-make smoke   # start the example server and log in with a headless client
+make smoke   # start the example server and log in with a headless client, then replay attacks
 ```
 
 `tools/probe` is a minimal protocol-47 client used by `make smoke`. Useful

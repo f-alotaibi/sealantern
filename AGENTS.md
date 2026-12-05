@@ -34,7 +34,7 @@ conventions in new code. Don't mass-rewrite old code unless that's the task.
 
 ```sh
 make check   # gofmt check, go vet, go fix -diff, go test -race: CI runs this
-make smoke   # build examples/basic, start it, log in with tools/probe
+make smoke   # run examples/basic (compression off, then on) against tools/probe, normal and -hostile
 make run     # run the example server on :25565 (reads ./config.json)
 make fmt     # gofmt -w .
 go test ./pkg/nbt -run TestRoundTrip   # a single test
@@ -43,8 +43,13 @@ go test ./pkg/nbt -run TestRoundTrip   # a single test
 Before you say a change is done, `make check` must pass. Run `make smoke`
 too for any change to the protocol, login/join flow, packets, worlds or
 chunks. Unit tests alone won't catch a client that fails to join.
-`tools/probe` is a headless 1.8 client. Extend it when you add flows worth
-smoke-testing.
+`tools/probe` is a headless 1.8 client that follows Set Compression. Its
+`-hostile` mode replays known attacks (bad lengths, oversized frames,
+handshake into play, bad usernames, short plugin messages), requires each
+offending connection to be closed, and then checks the server still
+works. Extend the normal flow when you add flows worth smoke-testing. When
+you fix a new way a client can break the server, add the attack to
+`-hostile`.
 
 There is no real Minecraft client in the loop. If a change can only be
 verified in-game (rendering, client-side behaviour), say so explicitly
