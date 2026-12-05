@@ -165,8 +165,10 @@ in-chunk is `x & 15`, never `/ 16` or `% 16`, which are wrong for negatives.
 Valid Y is `map_world.MinY..MaxY` (0..255).
 
 **Goroutines.** Two per connection (one reads and handles that player's
-packets, one writes its queue), one `tick` loop (every 500 ms, not 20 TPS yet), and one keepalive
-loop (every 5 s). Shared state (`Core.instances`, player registries, world
+packets, one writes its queue), one `tick` loop (every 500 ms, streams
+chunks), and one keepalive loop (every 5 s). There is deliberately no
+fixed game tick: see "Instance ownership" and "Time without a tick" in
+`docs/roadmap.md` for the planned model. Shared state (`Core.instances`, player registries, world
 maps, player fields) is **not** consistently synchronized. Don't add new
 unsynchronized shared state, and use `go test -race` when touching this area.
 

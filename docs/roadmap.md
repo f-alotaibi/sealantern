@@ -29,14 +29,27 @@ These are real bugs in the current code. Fixes need a regression test.
 - **Lifecycle.** `Start` blocks forever and calls `os.Exit` on listen
   failure. Target: `Start(ctx) error` / `Shutdown(ctx)`, which closes the
   listener, kicks players with a message and stops the goroutines.
-- **Real tick loop.** The "tick" runs every 500 ms and only streams
-  chunks. Target: a fixed 20 TPS loop per instance with a scheduler API
-  (run later, repeat every N ticks), which is what Minestom's
-  `SchedulerManager` provides.
-- **Threading model.** Pick one and document it in `AGENTS.md`. Options:
-  each instance's state is owned by its tick goroutine and connections
-  enqueue work onto it (Minestom-like, no locks in user code), or
-  per-object locking. The first fits a tick-based game server better.
+- **Instance ownership (threading model).** Each instance gets one goroutine
+  that owns its state: world, players in it, NPCs. Packet handlers and
+  other goroutines send it work through a queue instead of changing state
+  directly. It handles work **as soon as it arrives**, with no fixed rate
+  and no added latency. This fixes the data races (known issue 2) without
+  locks in game code. Network I/O stays on the per-connection reader and
+  writer goroutines. Document the model in `AGENTS.md` once it lands.
+- **Time without a tick.** The 1.8 client runs its own 20 TPS loop and
+  doesn't need the server to tick. Durations (hit immunity, cooldowns,
+  effects) are timestamps, e.g. `now - lastHurt < 500ms`, and protocol
+  units given per tick (velocity, world time) are converted from elapsed
+  time. A wall-clock scheduler for user code
+  (`RunAfter(d, fn)`, `RepeatEvery(d, fn)`) runs its callbacks on the
+  instance's goroutine. The current 500 ms "tick" that streams chunks
+  becomes scheduler work or happens on movement.
+- **Optional simulation step, later.** Only when server-side simulation
+  arrives (mob AI, projectiles, item and falling-block physics) do
+  instances that contain simulated entities need a fixed-rate step. Below
+  the client's 20/s, entities visibly stutter. It runs on the same
+  instance goroutine. Instances with nothing to simulate, like lobbies,
+  pay nothing. Measure ms per step and don't catch up when behind.
 - **Integration tests in `go test`.** Once options replace globals, start
   a server on `127.0.0.1:0` inside a test and drive it with the
   `tools/probe` logic as a reusable package.
@@ -53,8 +66,8 @@ These are real bugs in the current code. Fixes need a regression test.
   Anvil `.mca` 1.8 region files would be the big one). Saving is opt-in.
 - **Entities.** A real entity model: base `Entity` with position,
   velocity, metadata, viewers and auto-viewing by chunk; living entities;
-  item entities; per-tick movement sync (relative move/teleport packets);
-  simple AI goals. NPCs and holograms would become regular entities.
+  item entities; movement sync (relative move/teleport packets) on the
+  simulation step; simple AI goals. NPCs and holograms would become regular entities.
 - **Blocks.** Block handlers (custom behaviour per block, placement rules),
   block state helpers for 1.8 data values, and block entities (signs,
   skulls, chests) with NBT.
