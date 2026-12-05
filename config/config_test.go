@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"net/netip"
+	"testing"
+)
 
 func TestParseAppliesDefaultsForMissingKeys(t *testing.T) {
 	c, err := Parse([]byte(`{"listen_address": ":25565"}`))
@@ -39,5 +42,22 @@ func TestParseRejectsInvalidForwarding(t *testing.T) {
 	}
 	if _, err := Parse([]byte(`{"info_fowarding": "bungeeguard", "bungeeguard_tokens": ["s3cret"]}`)); err != nil {
 		t.Errorf("valid bungeeguard config rejected: %v", err)
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	c, err := Parse([]byte(`{"trusted_proxies": ["192.0.2.10", "10.1.0.0/16"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for addr, want := range map[string]bool{
+		"192.0.2.10": true, "10.1.200.3": true, "192.0.2.11": false, "10.2.0.1": false,
+	} {
+		if got := c.IsTrustedProxy(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("IsTrustedProxy(%s) = %v, want %v", addr, got, want)
+		}
+	}
+	if _, err := Parse([]byte(`{"trusted_proxies": ["not an ip"]}`)); err == nil {
+		t.Error("invalid trusted_proxies entry accepted")
 	}
 }

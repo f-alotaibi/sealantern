@@ -138,7 +138,9 @@ Kept short; the commit messages have the details.
 - **Connection limits and BungeeGuard.** `max_connections` and
   `max_connections_per_ip` (configurable, checked at accept time), and a
   `bungeeguard` forwarding mode that rejects forwarded logins without a
-  valid proxy token. The README documents firewalling plain `bungee` mode.
+  valid proxy token, and `trusted_proxies`, which refuses non-proxy
+  addresses in proxy modes so they can't use up connection slots. The
+  README documents firewalling plain `bungee` mode.
 - **World fixes.** World maps are safe for concurrent use; block changes
   invalidate cached chunk data (no more ghost blocks); `Map.Copy` no longer
   shares block palettes with the original; entity IDs are unique under

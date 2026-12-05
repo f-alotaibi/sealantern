@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"slices"
 )
@@ -25,6 +26,32 @@ type Config struct {
 	// BungeeGuardTokens are the tokens accepted in bungeeguard mode (more
 	// than one allows rotating them).
 	BungeeGuardTokens []string `json:"bungeeguard_tokens"`
+	// TrustedProxies are the proxy addresses (IPs or CIDR ranges). They are
+	// exempt from the per-IP limit, and in bungee/bungeeguard modes all
+	// other addresses are refused.
+	TrustedProxies []string `json:"trusted_proxies"`
+}
+
+func parsePrefix(s string) (netip.Prefix, error) {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p, nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
+}
+
+// IsTrustedProxy reports whether addr is listed in TrustedProxies.
+func (c Config) IsTrustedProxy(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, s := range c.TrustedProxies {
+		if p, err := parsePrefix(s); err == nil && p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 const (
@@ -66,6 +93,11 @@ func (c Config) validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown info_fowarding %q (want offline, bungee or bungeeguard)", c.InfoFowarding)
+	}
+	for _, s := range c.TrustedProxies {
+		if _, err := parsePrefix(s); err != nil {
+			return fmt.Errorf("trusted_proxies: %q is not an IP or CIDR range", s)
+		}
 	}
 	if c.MaxConnections < 0 || c.MaxConnectionsPerIP < 0 {
 		return errors.New("connection limits must be 0 (unlimited) or positive")

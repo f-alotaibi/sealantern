@@ -108,8 +108,8 @@ scripts/smoke.sh       Used by `make smoke` and CI
 ## How it works
 
 **Connection lifecycle.** `Core.Start` accepts TCP connections. Then
-`acceptConn` applies `max_connections` and `max_connections_per_ip`
-(closing excess connections at once) and runs `handleConnection` in a
+`acceptConn` applies `max_connections`, `max_connections_per_ip` and
+`trusted_proxies` (closing excess or untrusted connections at once) and runs `handleConnection` in a
 goroutine per connection. It loops
 `Conn.ReadPacket`, which reads one whole frame with `stream.ReadFrame`.
 That function enforces vanilla's size limits and decompresses the frame

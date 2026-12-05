@@ -46,6 +46,7 @@ Connect with a 1.8.x client to `localhost`. Settings are read from
 | `enable_compression`, `compression_threshold`, `compression_level` | protocol compression |
 | `info_fowarding` | `offline`, `bungee` (BungeeCord IP forwarding) or `bungeeguard` (forwarding protected by a secret token) |
 | `bungeeguard_tokens` | tokens accepted in `bungeeguard` mode; list several to rotate them |
+| `trusted_proxies` | proxy IPs or CIDR ranges; exempt from the per-IP limit, and in proxy modes the only addresses allowed to connect |
 | `max_connections` | open connections allowed in total (default 1000, `0` = unlimited) |
 | `max_connections_per_ip` | open connections allowed from one IP (default 8, `0` = unlimited); not applied in proxy modes, where every player has the proxy's IP |
 
@@ -66,7 +67,9 @@ the proxy can connect, or use `bungeeguard`:
 
 Logins without a valid token are rejected and logged, and the token is
 removed from the player's profile so it never reaches other clients.
-Firewalling the port is still a good idea.
+Also set `trusted_proxies` to the proxy's address: other addresses are then
+refused at connect time, so they can't use up connection slots either.
+Without it the server logs a warning at startup.
 
 ## Using it
 

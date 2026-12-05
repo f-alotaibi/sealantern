@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math/rand"
 	"net"
+	"net/netip"
 	"os"
 	"reflect"
 	"runtime/debug"
@@ -71,6 +72,9 @@ func (c *Core) Start() {
 		os.Exit(1)
 	}
 	slog.Info("server launched", "addr", config.LanternConfig.ListenAddress)
+	if m := config.LanternConfig.InfoFowarding; (m == config.InfoFowardingBungeeMode || m == config.InfoFowardingBungeeGuardMode) && len(config.LanternConfig.TrustedProxies) == 0 {
+		slog.Warn("proxy forwarding without trusted_proxies: anyone who can reach the port can use up connection slots; set trusted_proxies or firewall the port")
+	}
 	go c.keepAlive()
 	go c.tick()
 	for {
@@ -90,9 +94,17 @@ func (c *Core) Start() {
 func (c *Core) acceptConn(conn net.Conn, id int) {
 	cfg := &config.LanternConfig
 	ip, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
+	addr, _ := netip.ParseAddr(ip)
+	proxied := cfg.InfoFowarding != config.InfoFowardingOfflineMode && cfg.InfoFowarding != ""
+	trusted := cfg.IsTrustedProxy(addr)
+	if proxied && len(cfg.TrustedProxies) > 0 && !trusted {
+		slog.Debug("refusing connection: not a trusted proxy", "remote", conn.RemoteAddr().String())
+		conn.Close()
+		return
+	}
 	perIP := cfg.MaxConnectionsPerIP
-	if cfg.InfoFowarding != config.InfoFowardingOfflineMode && cfg.InfoFowarding != "" {
-		perIP = 0 // behind a proxy, every player has the proxy's address
+	if trusted || (proxied && len(cfg.TrustedProxies) == 0) {
+		perIP = 0 // a proxy carries many players from one address
 	}
 	release, ok := c.limits.acquire(ip, cfg.MaxConnections, perIP)
 	if !ok {

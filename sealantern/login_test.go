@@ -389,3 +389,31 @@ func TestBungeeGuardRejectsBadTokens(t *testing.T) {
 		t.Fatalf("%d players registered", n)
 	}
 }
+
+// Behind a proxy with trusted_proxies set, only the proxy may connect:
+// anyone else could otherwise use up the connection slots the proxy needs.
+func TestUntrustedConnectionsRefusedBehindProxy(t *testing.T) {
+	withConfig(t, func(c *config.Config) {
+		c.InfoFowarding = config.InfoFowardingBungeeGuardMode
+		c.BungeeGuardTokens = []string{"s3cret"}
+		c.TrustedProxies = []string{"192.0.2.10"} // not the loopback address the test dials from
+	})
+	_, addr := testServer(t)
+	if cl := dial(t, addr); !rejected(cl) {
+		t.Fatal("connection from an untrusted address was accepted behind a proxy")
+	}
+}
+
+// A trusted proxy carries many players, so it is exempt from the per-IP limit.
+func TestTrustedProxyExemptFromPerIPLimit(t *testing.T) {
+	withConfig(t, func(c *config.Config) {
+		c.InfoFowarding = config.InfoFowardingBungeeMode
+		c.MaxConnectionsPerIP = 1
+		c.TrustedProxies = []string{"127.0.0.1"}
+	})
+	_, addr := testServer(t)
+	dial(t, addr)
+	if second := dial(t, addr); rejected(second) {
+		t.Fatal("per-IP limit applied to a trusted proxy")
+	}
+}
