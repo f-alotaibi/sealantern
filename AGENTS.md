@@ -44,7 +44,10 @@ go test ./pkg/nbt -run TestRoundTrip   # a single test
 Before you say a change is done, `make check` must pass. Run `make smoke`
 too for any change to the protocol, login/join flow, packets, worlds or
 chunks. Unit tests alone won't catch a client that fails to join.
-`tools/probe` is a headless 1.8 client that follows Set Compression. Its
+`internal/probe` is a headless 1.8 client that follows Set Compression;
+`sealantern.TestProbe` runs it against in-process servers (compression
+off and on) on every `make check`, and `tools/probe` runs it against a
+real binary for `make smoke`. Its
 `-hostile` mode replays known attacks (bad lengths, oversized frames,
 handshake into play, bad usernames, short plugin messages), requires each
 offending connection to be closed, and then checks the server still
@@ -102,7 +105,8 @@ pkg/                   Public, mostly self-contained building blocks:
   nbt/ component/ chat/  NBT, chat components, colours
   npc/ hologram/ scoreboard/ gui/ inventory/ slot/ material/ itemutil/ rayutil/ schematic/ permission/ uuidutil/
 examples/basic/        Reference server built on the library
-tools/probe/           Headless protocol-47 client for smoke tests
+internal/probe/        Headless protocol-47 client (normal and hostile flows) used by tests
+tools/probe/           Command-line wrapper around internal/probe for smoke tests
 scripts/smoke.sh       Used by `make smoke` and CI
 ```
 

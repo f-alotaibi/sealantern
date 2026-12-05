@@ -44,7 +44,7 @@ Gate is Apache-2.0, so no code is copied)**
 
 7. **Done.** Server options instead of globals.
 8. **Done.** Lifecycle: `Start(ctx)` / `Serve(ctx, ln)` with graceful shutdown.
-9. Integration tests in `go test`, reusing the probe's normal and
+9. **Done** (`sealantern.TestProbe`, `internal/probe`). Integration tests in `go test`, reusing the probe's normal and
    `-hostile` flows. They are the safety net for Phase 4.
 
 **Phase 4: Threading**
@@ -112,10 +112,9 @@ Fixes need a regression test.
   the client's 20/s, entities visibly stutter. It runs on the same
   instance goroutine. Instances with nothing to simulate, like lobbies,
   pay nothing. Measure ms per step and don't catch up when behind.
-- **Integration tests in `go test`.** `sealantern/login_test.go` already
-  runs a real `Core` on a loopback listener. Once options replace globals,
-  turn the `tools/probe` flows (normal and `-hostile`) into a reusable
-  package and run them in `go test` too, in parallel.
+- **Integration tests in `go test` (done).** `internal/probe` holds the
+  probe's normal and hostile flows; `sealantern.TestProbe` runs them
+  against in-process servers (compression off and on) in parallel.
 
 ## Performance
 
