@@ -101,7 +101,11 @@ event.Subscribe(server.Event(), 0, func(e *events.PlayerChatEvent) {
 	// chat is not broadcast unless you do it
 })
 
-server.Start()
+ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+defer stop()
+if err := server.Start(ctx); err != nil { // returns after a graceful shutdown
+	log.Fatal(err)
+}
 ```
 
 [`examples/basic`](examples/basic/main.go) is a complete, runnable version.

@@ -3,10 +3,10 @@ package sealantern
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +24,18 @@ import (
 	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
 )
 
+// addLobby gives c one small instance that every player joins.
+func addLobby(c *Core) {
+	m := &map_world.Map{Spawn: world.Position{Y: 65}, Dimension: world.OVERWORLD, ChunkMap: map[chunk.ChunkKey]*chunk.Chunk{}}
+	m.SetBlockByID(0, 64, 0, 1<<4)
+	for _, ch := range m.ChunkMap {
+		ch.Reload(true)
+	}
+	lobby := &gameinstance.GameInstance{World: m, Gamemode: types.CREATIVE, Players: player.NewPlayerRegistry()}
+	c.AddGameInstance("lobby", lobby)
+	event.Subscribe(c.Event(), 0, func(e *events.PlayerPreJoinEvent) { e.SetInstance(lobby) })
+}
+
 // testServer runs a server with one lobby instance on a loopback listener.
 // Limits and quotas are off unless a change turns them on.
 func testServer(t *testing.T, changes ...func(*config.Config)) (*Core, string) {
@@ -37,44 +49,19 @@ func testServer(t *testing.T, changes ...func(*config.Config)) (*Core, string) {
 		t.Fatal(err)
 	}
 
-	m := &map_world.Map{Spawn: world.Position{Y: 65}, Dimension: world.OVERWORLD, ChunkMap: map[chunk.ChunkKey]*chunk.Chunk{}}
-	m.SetBlockByID(0, 64, 0, 1<<4)
-	for _, ch := range m.ChunkMap {
-		ch.Reload(true)
-	}
-	lobby := &gameinstance.GameInstance{World: m, Gamemode: types.CREATIVE, Players: player.NewPlayerRegistry()}
-	c.AddGameInstance("lobby", lobby)
-	event.Subscribe(c.Event(), 0, func(e *events.PlayerPreJoinEvent) { e.SetInstance(lobby) })
+	addLobby(c)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var (
-		wg    sync.WaitGroup
-		mu    sync.Mutex
-		conns []net.Conn
-	)
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- c.Serve(ctx, ln) }()
 	t.Cleanup(func() {
-		ln.Close()
-		mu.Lock()
-		for _, conn := range conns {
-			conn.Close()
-		}
-		mu.Unlock()
-		wg.Wait()
-		c.conns.Wait()
-	})
-	wg.Go(func() {
-		for n := 1; ; n++ {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			conns = append(conns, conn)
-			mu.Unlock()
-			c.acceptConn(conn, n)
+		cancel()
+		if err := <-served; err != nil {
+			t.Errorf("Serve: %v", err)
 		}
 	})
 	return c, ln.Addr().String()

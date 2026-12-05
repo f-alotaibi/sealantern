@@ -10,8 +10,11 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/f-alotaibi/sealantern/config"
 	"github.com/f-alotaibi/sealantern/minecraft/player"
@@ -74,7 +77,14 @@ func main() {
 		panic(err)
 	}
 
-	server.Start()
+	// Ctrl-C or SIGTERM shuts down gracefully: players are told the
+	// server is closing before connections are dropped.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := server.Start(ctx); err != nil {
+		slog.Error("server failed", "err", err)
+		os.Exit(1)
+	}
 }
 
 // flatWorld builds a stone platform centred on the origin, spanning

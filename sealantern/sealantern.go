@@ -1,6 +1,7 @@
 package sealantern
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,6 +62,8 @@ type Core struct {
 	connQuota      quota          // new connections per address
 	loginQuota     quota          // login attempts per address
 	conns          sync.WaitGroup // connections being served
+	connsMu        sync.Mutex
+	connSet        map[*socket.Conn]struct{} // open connections, for shutdown
 }
 
 // New returns a server for opts. Several servers can run in one process.
@@ -108,27 +111,81 @@ func Init() *Core {
 // Config returns the server's configuration. Treat it as read-only.
 func (c *Core) Config() *config.Config { return c.cfg }
 
-func (c *Core) Start() {
+// Start listens on the configured address and serves until ctx is
+// cancelled, then shuts down (see Serve). It returns listen errors.
+func (c *Core) Start(ctx context.Context) error {
 	ln, err := net.Listen("tcp", c.cfg.ListenAddress)
 	if err != nil {
-		slog.Error("failed to listen", "addr", c.cfg.ListenAddress, "err", err)
-		os.Exit(1)
+		return fmt.Errorf("listen on %s: %w", c.cfg.ListenAddress, err)
 	}
-	slog.Info("server launched", "addr", c.cfg.ListenAddress)
+	return c.Serve(ctx, ln)
+}
+
+// shutdownTimeout bounds how long shutdown waits for connections to finish
+// after telling them the server is closing.
+const shutdownTimeout = 5 * time.Second
+
+// Serve accepts connections on ln until ctx is cancelled. Then it closes
+// ln, disconnects every connection with "Server closed", waits up to
+// shutdownTimeout for them to finish (closing any that don't), stops the
+// background loops and returns nil.
+func (c *Core) Serve(ctx context.Context, ln net.Listener) error {
+	slog.Info("server launched", "addr", ln.Addr().String())
 	if m := c.cfg.InfoFowarding; (m == config.InfoFowardingBungeeMode || m == config.InfoFowardingBungeeGuardMode) && len(c.cfg.TrustedProxies) == 0 {
 		slog.Warn("proxy forwarding without trusted_proxies: anyone who can reach the port can use up connection slots; set trusted_proxies or firewall the port")
 	}
-	go c.keepAlive()
-	go c.tick()
+	var loops sync.WaitGroup
+	loops.Go(func() { c.keepAlive(ctx) })
+	loops.Go(func() { c.tick(ctx) })
+	stop := context.AfterFunc(ctx, func() { ln.Close() })
+	defer stop()
+
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			slog.Error("failed to accept connection", "err", err)
-		} else {
-			c.connCounter += 1
-			c.acceptConn(conn, c.connCounter)
+			time.Sleep(5 * time.Millisecond) // don't spin on persistent errors
+			continue
 		}
+		c.connCounter++
+		c.acceptConn(conn, c.connCounter)
 	}
+
+	c.shutdown()
+	loops.Wait()
+	slog.Info("server stopped", "addr", ln.Addr().String())
+	return nil
+}
+
+// shutdown disconnects every open connection and waits for them to finish.
+func (c *Core) shutdown() {
+	reason := component.ChatMessage("Server closed")
+	for conn := range c.openConns() {
+		conn.Disconnect(reason)
+	}
+	done := make(chan struct{})
+	go func() {
+		c.conns.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(shutdownTimeout):
+		for conn := range c.openConns() {
+			conn.Close()
+		}
+		<-done
+	}
+}
+
+// openConns returns the connections being served.
+func (c *Core) openConns() map[*socket.Conn]struct{} {
+	c.connsMu.Lock()
+	defer c.connsMu.Unlock()
+	return maps.Clone(c.connSet)
 }
 
 // acceptConn applies the connection limits, then serves conn. Limits are
@@ -157,9 +214,21 @@ func (c *Core) acceptConn(conn net.Conn, id int) {
 		conn.Close()
 		return
 	}
+	sc := socket.NewConnWithOptions(conn, c.connOpts)
+	c.connsMu.Lock()
+	if c.connSet == nil {
+		c.connSet = map[*socket.Conn]struct{}{}
+	}
+	c.connSet[sc] = struct{}{}
+	c.connsMu.Unlock()
 	c.conns.Go(func() {
-		defer release()
-		c.handleConnection(socket.NewConnWithOptions(conn, c.connOpts), id)
+		defer func() {
+			c.connsMu.Lock()
+			delete(c.connSet, sc)
+			c.connsMu.Unlock()
+			release()
+		}()
+		c.handleConnection(sc, id)
 	})
 }
 
@@ -220,19 +289,32 @@ func (c *Core) Command() *command.Manager {
 
 // "tick" is a wrong term, but whatever.
 // basically tells all instances to "tick", which basically load all chunks for players, for now
-func (c *Core) tick() {
+func (c *Core) tick(ctx context.Context) {
+	t := time.NewTicker(500 * time.Millisecond) // 2 ticks / s
+	defer t.Stop()
 	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 		for _, instance := range c.instanceList() {
 			instance.Tick()
 		}
-		time.Sleep(500 * time.Millisecond) // 2 ticks / s
 	}
 }
 
-func (c *Core) keepAlive() {
+func (c *Core) keepAlive(ctx context.Context) {
 	r := rand.New(rand.NewSource(15768735131534))
 	keepalive := &packet.PacketPlayKeepAlive{}
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
 	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 		id := int(r.Int31())
 		keepalive.Identifier = id
 		for player := range c.playerRegistry.All() {
@@ -241,7 +323,6 @@ func (c *Core) keepAlive() {
 				player.WritePacket(keepalive)
 			}
 		}
-		time.Sleep(5 * time.Second)
 	}
 }
 

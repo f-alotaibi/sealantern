@@ -79,7 +79,7 @@ instead of claiming it works.
 ## Layout
 
 ```
-sealantern/            Core: New(Options), Start(), connection loop, limits, instances, keepalive, tick
+sealantern/            Core: New(Options), Start(ctx)/Serve(ctx, ln), shutdown, limits, instances, keepalive, tick
   server/              Server interface handed to packet handlers (avoids import cycles)
   entitymanager/       Global entity ID allocator
 config/                Config: config.json schema, Load/Parse/Default, validation (no globals)
@@ -116,7 +116,13 @@ and connections get their settings as `socket.Options`. Don't add package-level
 mutable state; put it on the server or the connection. The packet ID
 registry is a fixed protocol table built at package load.
 
-**Connection lifecycle.** `Core.Start` accepts TCP connections. Then
+**Server lifecycle.** `Start(ctx)` listens on the configured address and
+calls `Serve(ctx, ln)`, which returns when `ctx` is cancelled. On shutdown
+it closes the listener, disconnects every connection with "Server closed",
+waits up to 5 s for them, and stops the keepalive and tick loops. Nothing
+calls `os.Exit`. Tests serve on a `127.0.0.1:0` listener.
+
+**Connection lifecycle.** `Core.Serve` accepts TCP connections. Then
 `acceptConn` applies `max_connections`, `max_connections_per_ip` and
 `trusted_proxies` (closing excess or untrusted connections at once) and runs `handleConnection` in a
 goroutine per connection. It loops

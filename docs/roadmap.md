@@ -43,7 +43,7 @@ Gate is Apache-2.0, so no code is copied)**
 **Phase 3: Foundations** (see "Foundations" below)
 
 7. **Done.** Server options instead of globals.
-8. Lifecycle: `Start(ctx)` / `Shutdown(ctx)`.
+8. **Done.** Lifecycle: `Start(ctx)` / `Serve(ctx, ln)` with graceful shutdown.
 9. Integration tests in `go test`, reusing the probe's normal and
    `-hostile` flows. They are the safety net for Phase 4.
 
@@ -87,9 +87,9 @@ Fixes need a regression test.
   `config.Load`, per-server handler registries and `socket.Options`
   (flush window, timeouts, queue limit). Frame and NBT size limits stay
   protocol constants in `stream`.
-- **Lifecycle.** `Start` blocks forever and calls `os.Exit` on listen
-  failure. Target: `Start(ctx) error` / `Shutdown(ctx)`, which closes the
-  listener, kicks players with a message and stops the goroutines.
+- **Lifecycle (done).** `Start(ctx) error` and `Serve(ctx, ln) error`:
+  cancelling `ctx` closes the listener, disconnects everyone with "Server
+  closed", waits up to 5 s and stops the background loops.
 - **Instance ownership (threading model).** Each instance gets one goroutine
   that owns its state: world, players in it, NPCs. Packet handlers and
   other goroutines send it work through a queue instead of changing state
