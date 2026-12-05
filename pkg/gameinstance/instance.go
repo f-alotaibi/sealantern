@@ -23,6 +23,8 @@ type GameInstance struct {
 	Difficulty world.Difficulty
 	Players    *player.PlayerRegistry
 	NPCs       []npc.NPC
+
+	exec executor // the instance's goroutine; see executor.go
 }
 
 func (instance *GameInstance) JoinPlayer(p *connplayer.ConnectedPlayer) error {
