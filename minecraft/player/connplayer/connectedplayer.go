@@ -1,6 +1,7 @@
 package connplayer
 
 import (
+	"sync"
 	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/player/clientsettings"
@@ -24,7 +25,8 @@ import (
 type ConnectedPlayer struct {
 	Conn                *socket.Conn
 	profile             *profile.PlayerProfile
-	Pos                 world.Position
+	pos                 world.Position
+	posMu               sync.RWMutex // pos is written by the connection and read by the tick loop
 	PermFunc            permission.Func
 	eid                 int32
 	health              float32
@@ -33,6 +35,7 @@ type ConnectedPlayer struct {
 	Settings            clientsettings.ClientSettings
 	CurrentTeam         *team.Team
 	KnownChunkKeys      map[chunk.ChunkKey]bool
+	chunkViewMu         sync.Mutex // guards KnownChunkKeys; see LockChunkView
 	OpenedInventory     inventory.Inventory
 	Inventory           *playerinventory.PlayerInventory
 	LastPlacementPacket *packet.PacketPlayBlockPlacement
@@ -103,10 +106,21 @@ func (p *ConnectedPlayer) Teleport(position world.Position) {
 		Position: position,
 		Flags:    0x00,
 	})
-	p.Pos = position
+	p.SetPosition(position)
 }
+
+// SetPosition records the player's position without sending anything;
+// use Teleport to move the player.
+func (p *ConnectedPlayer) SetPosition(position world.Position) {
+	p.posMu.Lock()
+	p.pos = position
+	p.posMu.Unlock()
+}
+
 func (p *ConnectedPlayer) Position() world.Position {
-	return p.Pos
+	p.posMu.RLock()
+	defer p.posMu.RUnlock()
+	return p.pos
 }
 
 func (p *ConnectedPlayer) ID() int32 {
@@ -143,6 +157,16 @@ func (p *ConnectedPlayer) GetEyePosition() world.Position {
 	return pos
 }
 
+// LockChunkView locks the player's set of known chunks. Chunks are sent
+// to a player from its login goroutine and from the tick loop, which must
+// not update the set at the same time.
+func (p *ConnectedPlayer) LockChunkView() { p.chunkViewMu.Lock() }
+
+// UnlockChunkView unlocks what LockChunkView locked.
+func (p *ConnectedPlayer) UnlockChunkView() { p.chunkViewMu.Unlock() }
+
+// KnownChunks returns the player's set of known chunks. Hold
+// LockChunkView while using it.
 func (p *ConnectedPlayer) KnownChunks() map[chunk.ChunkKey]bool {
 	return p.KnownChunkKeys
 }

@@ -328,7 +328,7 @@ func (h *PlayPlayerPositionAndLookHandler) Handle(p *connplayer.ConnectedPlayer,
 	packet, _ := protoPacket.(*packet.PacketPlayPlayerPositionAndLook)
 	moveEvent := &events.PlayerMoveEvent{
 		Player:       p,
-		FromPosition: p.Pos,
+		FromPosition: p.Position(),
 		ToPosition:   packet.Position,
 		OnGround:     packet.OnGround,
 		Allowed:      true,
@@ -342,7 +342,7 @@ func (h *PlayPlayerPositionAndLookHandler) Handle(p *connplayer.ConnectedPlayer,
 	if instance == nil {
 		return
 	}
-	p.Pos = packet.Position
+	p.SetPosition(packet.Position)
 	instance.MovePlayer(p, moveEvent.FromPosition, moveEvent.ToPosition, packet.OnGround)
 }
 
@@ -361,7 +361,7 @@ func (h *PlayPlayerPositionHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 	}
 	moveEvent := &events.PlayerMoveEvent{
 		Player:       p,
-		FromPosition: p.Pos,
+		FromPosition: p.Position(),
 		ToPosition:   position,
 		OnGround:     packet.OnGround,
 		Allowed:      true,
@@ -375,7 +375,7 @@ func (h *PlayPlayerPositionHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 	if instance == nil {
 		return
 	}
-	p.Pos = position
+	p.SetPosition(position)
 	instance.MovePlayer(p, moveEvent.FromPosition, moveEvent.ToPosition, packet.OnGround)
 }
 
@@ -394,7 +394,7 @@ func (h *PlayPlayerLookHandler) Handle(p *connplayer.ConnectedPlayer, protoPacke
 	}
 	moveEvent := &events.PlayerMoveEvent{
 		Player:       p,
-		FromPosition: p.Pos,
+		FromPosition: p.Position(),
 		ToPosition:   position,
 		OnGround:     packet.OnGround,
 		Allowed:      true,
@@ -408,7 +408,7 @@ func (h *PlayPlayerLookHandler) Handle(p *connplayer.ConnectedPlayer, protoPacke
 	if instance == nil {
 		return
 	}
-	p.Pos = position
+	p.SetPosition(position)
 	instance.MovePlayer(p, moveEvent.FromPosition, moveEvent.ToPosition, packet.OnGround)
 }
 

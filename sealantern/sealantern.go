@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand"
 	"net"
 	"os"
 	"reflect"
 	"runtime/debug"
+	"slices"
+	"sync"
 	"time"
 	"uuid"
 
@@ -35,6 +38,7 @@ type Core struct {
 	connCounter    int
 	brand          string
 	playerRegistry *player.PlayerRegistry
+	instancesMu    sync.RWMutex // guards instances; added to while running
 	instances      map[string]*gameinstance.GameInstance
 	commandMgr     *command.Manager
 	eventMgr       event.Manager
@@ -105,7 +109,7 @@ func (c *Core) Command() *command.Manager {
 // basically tells all instances to "tick", which basically load all chunks for players, for now
 func (c *Core) tick() {
 	for {
-		for _, instance := range c.instances {
+		for _, instance := range c.instanceList() {
 			instance.Tick()
 		}
 		time.Sleep(500 * time.Millisecond) // 2 ticks / s
@@ -153,7 +157,7 @@ func (c *Core) handleConnection(conn *socket.Conn, id int) {
 			c.Event().Fire(&events.PlayerQuitEvent{
 				Player: registeredPlayer,
 			})
-			for _, instance := range c.instances {
+			for _, instance := range c.instanceList() {
 				instance.QuitPlayer(registeredPlayer)
 			}
 			if registeredPlayer.Team() != nil {
@@ -193,7 +197,17 @@ func (c *Core) GetConfig(config any) {
 	}
 }
 
+// instanceList returns the instances, so callers can iterate without
+// holding the lock while instances are added.
+func (c *Core) instanceList() []*gameinstance.GameInstance {
+	c.instancesMu.RLock()
+	defer c.instancesMu.RUnlock()
+	return slices.Collect(maps.Values(c.instances))
+}
+
 func (c *Core) AddGameInstance(name string, gameinstance *gameinstance.GameInstance) error {
+	c.instancesMu.Lock()
+	defer c.instancesMu.Unlock()
 	if _, ok := c.instances[name]; ok {
 		return fmt.Errorf("already has an instance named %s", name)
 	}
@@ -203,6 +217,8 @@ func (c *Core) AddGameInstance(name string, gameinstance *gameinstance.GameInsta
 }
 
 func (c *Core) GetGameInstance(name string) *gameinstance.GameInstance {
+	c.instancesMu.RLock()
+	defer c.instancesMu.RUnlock()
 	if instance, ok := c.instances[name]; ok {
 		return instance
 	}
@@ -210,6 +226,8 @@ func (c *Core) GetGameInstance(name string) *gameinstance.GameInstance {
 }
 
 func (c *Core) GetInstanceFromUUID(uuid uuid.UUID) *gameinstance.GameInstance {
+	c.instancesMu.RLock()
+	defer c.instancesMu.RUnlock()
 	for _, instance := range c.instances {
 		if instance.HasPlayerFromUUID(uuid) {
 			return instance
@@ -270,7 +288,9 @@ func (c *Core) SwitchToInstance(p *connplayer.ConnectedPlayer, newInstance *game
 	p.WritePacket(&packet.PacketPlayServerDifficulty{
 		Difficulty: newInstance.Difficulty,
 	})
+	p.LockChunkView()
 	p.KnownChunkKeys = make(map[chunk.ChunkKey]bool)
+	p.UnlockChunkView()
 	newInstance.JoinPlayer(p)
 	c.Event().Fire(&events.PlayerSwitchInstanceEvent{
 		Player:          p,

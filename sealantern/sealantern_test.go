@@ -2,14 +2,18 @@ package sealantern
 
 import (
 	"bytes"
+	"fmt"
 	"net"
 	"testing"
 	"time"
+	"uuid"
 
+	"github.com/f-alotaibi/sealantern/minecraft/player"
 	"github.com/f-alotaibi/sealantern/minecraft/player/socket"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packethandler"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
+	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
 )
 
 func varint(v int) []byte {
@@ -51,4 +55,27 @@ func TestHandlerPanicOnlyDropsConnection(t *testing.T) {
 	if _, err := client.Read(make([]byte, 1)); err == nil {
 		t.Error("connection still open after the panic")
 	}
+}
+
+// Instances can be added while the server runs (e.g. a minigame starting
+// a round) while connections and the tick loop iterate over them.
+func TestAddGameInstanceWhileRunning(t *testing.T) {
+	c := &Core{instances: map[string]*gameinstance.GameInstance{}}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				c.GetInstanceFromUUID(uuid.Nil())
+			}
+		}
+	}()
+	for i := range 500 {
+		c.AddGameInstance(fmt.Sprint(i), &gameinstance.GameInstance{Players: player.NewPlayerRegistry()})
+	}
+	close(stop)
+	<-done
 }

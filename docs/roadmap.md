@@ -9,21 +9,14 @@ each section. Each one should be its own PR with tests.
 Fixes need a regression test.
 
 1. **Data races on shared state.** There is no consistent threading model
-   yet. World maps have a mutex, and player registries a lock plus a
-   snapshot, but other state is still shared freely between connection,
-   tick and keepalive goroutines. The proper fix is "Instance ownership"
-   below, not scattered mutexes. Two of these can be **fatal runtime
-   errors** that `recover` cannot catch. Both come from reading the code
-   and have not been reproduced yet:
-   - `Core.instances` is ranged over by the tick loop and by every
-     connection (`GetInstanceFromUUID`), and written by
-     `AddGameInstance`. Adding an instance while the server runs can hit
-     "concurrent map iteration and map write".
-   - A player's known-chunks map is written by `SendChunksAroundPlayer`
-     from both `GameInstance.JoinPlayer` (login goroutine) and
-     `GameInstance.Tick` (tick goroutine). The joining player is already
-     registered in the instance when its chunks are sent, so the two can
-     overlap.
+   yet. The fatal ones are fixed: world maps, the instance list and each
+   player's known-chunk set are locked, player registries use a lock plus
+   a snapshot, and player position goes through `Position`/`SetPosition`.
+   Other player fields (health, inventory, settings, metadata, team) are
+   still shared between connection, tick and keepalive goroutines without
+   synchronisation. These races are not fatal but can produce torn or
+   stale values. The proper fix is "Instance ownership" below, which also
+   lets the interim locks go.
 2. **No connection limits.** Each connection's memory is bounded (frames
    ≤ 2 MiB, client NBT ≤ 2 MiB estimated, send queue ≤ 8 MiB), but nothing
    limits how many connections one IP, or everyone together, may open.

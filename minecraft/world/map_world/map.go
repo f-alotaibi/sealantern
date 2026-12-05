@@ -88,7 +88,18 @@ func (m *Map) chunkLocked(x int32, z int32) *chunk.Chunk {
 	return c
 }
 
+// chunkViewLocker is implemented by players whose known-chunk set may be
+// updated from several goroutines (connplayer.ConnectedPlayer).
+type chunkViewLocker interface {
+	LockChunkView()
+	UnlockChunkView()
+}
+
 func (m *Map) SendChunksAroundPlayer(p player.IPlayer) (map[chunk.ChunkKey]bool, map[chunk.ChunkKey]bool) {
+	if l, ok := p.(chunkViewLocker); ok {
+		l.LockChunkView()
+		defer l.UnlockChunkView()
+	}
 	prevChunks := make(map[chunk.ChunkKey]bool)
 	maps.Copy(prevChunks, p.KnownChunks())
 	newChunksSlice := make([]chunk.ChunkKey, 0)
