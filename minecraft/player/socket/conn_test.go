@@ -474,3 +474,23 @@ func TestBuffersShrinkAfterBurst(t *testing.T) {
 			scratch>>10, pending>>10, limit>>10)
 	}
 }
+
+func TestAllowPacketEnforcesRate(t *testing.T) {
+	old := packetWindow
+	packetWindow = 2 * time.Second
+	defer func() { packetWindow = old }()
+	c := NewConn(discardConn{})
+	defer c.Close()
+	// 10 packets/s over a 2 s window: 20 allowed, the 21st is not.
+	for i := range 20 {
+		if !c.AllowPacket(10) {
+			t.Fatalf("packet %d refused within the budget", i+1)
+		}
+	}
+	if c.AllowPacket(10) {
+		t.Fatal("packet beyond the budget allowed")
+	}
+	if !NewConn(discardConn{}).AllowPacket(0) {
+		t.Fatal("0 must mean unlimited")
+	}
+}

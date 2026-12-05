@@ -56,6 +56,10 @@ type Conn struct {
 	closeOnce     sync.Once
 	disconnected  atomic.Bool
 	keepAlive     atomic.Int64
+
+	// Packet rate accounting; only the reading goroutine touches these.
+	rateStart time.Time
+	rateCount int
 }
 
 // Limits for a connection. Variables so tests can shorten them.
@@ -440,4 +444,23 @@ func (c *Conn) ExpectKeepAlive(id int) { c.keepAlive.Store(int64(id)) }
 // AckKeepAlive reports whether id answers the expected keepalive, and clears it.
 func (c *Conn) AckKeepAlive(id int) bool {
 	return c.keepAlive.CompareAndSwap(int64(id), 0)
+}
+
+// packetWindow is the period the packet rate is averaged over, so short
+// legitimate bursts are fine. A variable so tests can shorten it.
+var packetWindow = 7 * time.Second
+
+// AllowPacket counts one packet received and reports whether the client
+// is still within maxPerSecond, averaged over packetWindow. 0 is
+// unlimited. Only the connection's reading goroutine calls it.
+func (c *Conn) AllowPacket(maxPerSecond int) bool {
+	if maxPerSecond <= 0 {
+		return true
+	}
+	now := time.Now()
+	if now.Sub(c.rateStart) >= packetWindow {
+		c.rateStart, c.rateCount = now, 0
+	}
+	c.rateCount++
+	return float64(c.rateCount) <= float64(maxPerSecond)*packetWindow.Seconds()
 }

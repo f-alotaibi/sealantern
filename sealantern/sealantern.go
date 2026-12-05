@@ -29,6 +29,7 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/world"
 	"github.com/f-alotaibi/sealantern/minecraft/world/chunk"
 	"github.com/f-alotaibi/sealantern/pkg/command"
+	"github.com/f-alotaibi/sealantern/pkg/component"
 	"github.com/f-alotaibi/sealantern/pkg/events"
 	"github.com/f-alotaibi/sealantern/pkg/gameinstance"
 
@@ -306,8 +307,18 @@ func (c *Core) GetInstanceFromUUID(uuid uuid.UUID) *gameinstance.GameInstance {
 
 func (c *Core) readPacket(conn *socket.Conn) (protocol.PacketIn, error) {
 	id, pk, err := conn.ReadPacket()
-	if err != nil || pk == nil || !conn.Active() {
+	if err != nil || !conn.Active() {
 		return pk, err
+	}
+	if !conn.AllowPacket(config.LanternConfig.MaxPacketsPerSecond) {
+		slog.Info("disconnecting client: packet rate limit exceeded", "remote", conn.RemoteAddr().String(), "name", conn.Username)
+		// Like every disconnect, keep reading (and discarding) until the
+		// client closes or the grace period ends, so the message is sent.
+		conn.Disconnect(component.ChatMessage("You are sending too many packets"))
+		return nil, nil
+	}
+	if pk == nil {
+		return nil, nil
 	}
 	if config.LanternConfig.Logs && id != 0x03 {
 		slog.Debug("packet in", "state", conn.State, "id", id, "type", reflect.TypeOf(pk), "packet", fmt.Sprint(pk))

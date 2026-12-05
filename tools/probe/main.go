@@ -222,6 +222,20 @@ func runHostile() {
 			}
 			c.raw(append(varint(3), frame...)) // declares 3 bytes, sends more
 		}},
+		{"packet flood (5000 arm swings at once)", func(c *client) {
+			login(c, "Hostile")
+			// Arm swings are rebroadcast to every player; a flood must be
+			// cut off by the packet rate limit (default 500/s over 7 s).
+			var flood []byte
+			for range 5000 {
+				body := varint(0x0A)
+				if c.threshold >= 0 {
+					body = append(varint(0), body...)
+				}
+				flood = append(flood, append(varint(len(body)), body...)...)
+			}
+			c.raw(flood)
+		}},
 		{"item NBT that expands far beyond its size", func(c *client) {
 			login(c, "Hostile")
 			// Creative Inventory Action into slot 36 with an item whose NBT is

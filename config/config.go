@@ -30,7 +30,17 @@ type Config struct {
 	// exempt from the per-IP limit, and in bungee/bungeeguard modes all
 	// other addresses are refused.
 	TrustedProxies []string `json:"trusted_proxies"`
+
+	// MaxPacketsPerSecond disconnects a client that sends more packets
+	// than this per second, averaged over a few seconds; 0 is unlimited.
+	// Many client packets are rebroadcast to every player, so a flood
+	// would otherwise be multiplied by the player count.
+	MaxPacketsPerSecond int `json:"max_packets_per_second"`
 }
+
+// DefaultMaxPacketsPerSecond leaves a vanilla client (about 20-40 packets
+// per second) plenty of room. Gate uses the same default.
+const DefaultMaxPacketsPerSecond = 500
 
 func parsePrefix(s string) (netip.Prefix, error) {
 	if p, err := netip.ParsePrefix(s); err == nil {
@@ -68,6 +78,7 @@ func Default() Config {
 		InfoFowarding:       InfoFowardingOfflineMode,
 		MaxConnections:      DefaultMaxConnections,
 		MaxConnectionsPerIP: DefaultMaxConnectionsPerIP,
+		MaxPacketsPerSecond: DefaultMaxPacketsPerSecond,
 	}
 }
 
@@ -99,7 +110,7 @@ func (c Config) validate() error {
 			return fmt.Errorf("trusted_proxies: %q is not an IP or CIDR range", s)
 		}
 	}
-	if c.MaxConnections < 0 || c.MaxConnectionsPerIP < 0 {
+	if c.MaxConnections < 0 || c.MaxConnectionsPerIP < 0 || c.MaxPacketsPerSecond < 0 {
 		return errors.New("connection limits must be 0 (unlimited) or positive")
 	}
 	return nil

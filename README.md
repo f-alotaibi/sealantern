@@ -46,6 +46,7 @@ Connect with a 1.8.x client to `localhost`. Settings are read from
 | `enable_compression`, `compression_threshold`, `compression_level` | protocol compression |
 | `info_fowarding` | `offline`, `bungee` (BungeeCord IP forwarding) or `bungeeguard` (forwarding protected by a secret token) |
 | `bungeeguard_tokens` | tokens accepted in `bungeeguard` mode; list several to rotate them |
+| `max_packets_per_second` | packets a client may send per second, averaged over 7 s, before it is disconnected (default 500, `0` = unlimited) |
 | `trusted_proxies` | proxy IPs or CIDR ranges; exempt from the per-IP limit, and in proxy modes the only addresses allowed to connect |
 | `max_connections` | open connections allowed in total (default 1000, `0` = unlimited) |
 | `max_connections_per_ip` | open connections allowed from one IPv4 address or IPv6 /64 network (default 8, `0` = unlimited); not applied in proxy modes, where every player has the proxy's IP |

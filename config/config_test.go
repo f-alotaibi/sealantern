@@ -61,3 +61,13 @@ func TestTrustedProxies(t *testing.T) {
 		t.Error("invalid trusted_proxies entry accepted")
 	}
 }
+
+func TestPacketRateLimitConfig(t *testing.T) {
+	c, err := Parse([]byte(`{}`))
+	if err != nil || c.MaxPacketsPerSecond != DefaultMaxPacketsPerSecond {
+		t.Fatalf("default = %d, %v; want %d", c.MaxPacketsPerSecond, err, DefaultMaxPacketsPerSecond)
+	}
+	if _, err := Parse([]byte(`{"max_packets_per_second": -1}`)); err == nil {
+		t.Error("negative packet limit accepted")
+	}
+}

@@ -17,10 +17,10 @@ with tests, and `-hostile` probe cases for anything a client can abuse.
 **Phase 1: Abuse protection (ideas from minekube/Gate, reimplemented:
 Gate is Apache-2.0, so no code is copied)**
 
-2. Group IPv6 addresses by /64 (and consider /24 for IPv4) in the per-IP
+2. **Done.** Group IPv6 addresses by /64 (and consider /24 for IPv4) in the per-IP
    connection limit. One IPv6 user usually controls a /64, which bypasses
    an exact-address limit.
-3. Per-connection packet rate limit (Gate's default: 500 packets/s over a
+3. **Done** (`max_packets_per_second`). Per-connection packet rate limit (Gate's default: 500 packets/s over a
    7 s window; disconnect when exceeded), together with `socket.Prepare` in
    the handlers' broadcast loops. Many client packets (arm swing, entity
    actions) are rebroadcast to every player, so a flood is amplified by the

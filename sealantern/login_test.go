@@ -417,3 +417,24 @@ func TestTrustedProxyExemptFromPerIPLimit(t *testing.T) {
 		t.Fatal("per-IP limit applied to a trusted proxy")
 	}
 }
+
+// A client that floods packets is disconnected: many packets (arm swing,
+// entity actions) are rebroadcast to every player, amplifying a flood.
+func TestPacketFloodDisconnects(t *testing.T) {
+	withConfig(t, func(c *config.Config) { c.MaxPacketsPerSecond = 5 })
+	c, addr := testServer(t)
+	cl := dial(t, addr)
+	cl.login("Flooder")
+	cl.until(0x01) // Join Game
+	for range 200 {
+		cl.send(frame(0x0A)) // Animation (arm swing)
+	}
+	data := cl.until(0x40) // Play Disconnect
+	if !bytes.Contains(data, []byte("too many packets")) {
+		t.Errorf("disconnect reason = %q", data)
+	}
+	if !cl.closed() {
+		t.Fatal("flooding connection not closed")
+	}
+	waitFor(t, func() bool { return len(c.GetPlayerRegistry().GetPlayers()) == 0 }, "flooder still registered")
+}

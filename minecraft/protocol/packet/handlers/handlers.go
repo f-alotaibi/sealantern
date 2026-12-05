@@ -470,9 +470,10 @@ func (h *PlayEntityActionHandler) Handle(p *connplayer.ConnectedPlayer, protoPac
 			EntityID: p.ID(),
 			Metadata: p.GetMetadata(),
 		}
+		metaDataPacketPrepared := socket.Prepare(metaDataPacket)
 		for player := range instance.Players.All() {
 			if player.UUID() != p.UUID() {
-				player.WritePacket(metaDataPacket)
+				player.WritePrepared(metaDataPacketPrepared)
 			}
 		}
 	} else if actionPacket.ActionID == types.StopSneaking {
@@ -482,9 +483,10 @@ func (h *PlayEntityActionHandler) Handle(p *connplayer.ConnectedPlayer, protoPac
 			EntityID: p.ID(),
 			Metadata: p.GetMetadata(),
 		}
+		metaDataPacketPrepared := socket.Prepare(metaDataPacket)
 		for player := range instance.Players.All() {
 			if player.UUID() != p.UUID() {
-				player.WritePacket(metaDataPacket)
+				player.WritePrepared(metaDataPacketPrepared)
 			}
 		}
 	}
@@ -500,9 +502,10 @@ func (h *PlaySwingArmHandler) Handle(p *connplayer.ConnectedPlayer, protoPacket 
 		EntityID:  p.ID(),
 		Animation: types.SwingArm,
 	}
+	animationPacketPrepared := socket.Prepare(animationPacket)
 	for player := range instance.Players.All() {
 		if player.UUID() != p.UUID() {
-			player.WritePacket(animationPacket)
+			player.WritePrepared(animationPacketPrepared)
 		}
 	}
 }
@@ -738,8 +741,9 @@ func (h *PlayPlayerDiggingHandler) Handle(p *connplayer.ConnectedPlayer, protoPa
 			Type:     0,
 		}
 		instance.World.SetBlockByID(diggingPacket.Location.X, diggingPacket.Location.Y, diggingPacket.Location.Z, 0)
+		blockChangePacketPrepared := socket.Prepare(blockChangePacket)
 		for player := range instance.Players.All() {
-			player.WritePacket(blockChangePacket)
+			player.WritePrepared(blockChangePacketPrepared)
 		}
 	} else if diggingPacket.Status == types.ShootArrowOrFinishEating {
 		instance := h.Server.GetInstanceFromUUID(p.UUID())
@@ -765,9 +769,10 @@ func (h *PlayPlayerDiggingHandler) Handle(p *connplayer.ConnectedPlayer, protoPa
 				}
 				p.BowCharge = 0
 			}
+			metadataPacketPrepared := socket.Prepare(metadataPacket)
 			for player := range instance.Players.All() {
 				if player.UUID() != p.UUID() {
-					player.WritePacket(metadataPacket)
+					player.WritePrepared(metadataPacketPrepared)
 				}
 			}
 		}
@@ -824,16 +829,24 @@ func (h *PlayBlockPlacementHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 				time.Sleep(time.Millisecond * 100)
 			}
 		}()
+		metadataPacketPrepared := socket.Prepare(metadataPacket)
+		removeBlockingPacketPrepared := socket.Prepare(removeBlockingPacket)
 		for player := range instance.Players.All() {
 			if player.UUID() != p.UUID() {
-				player.WritePacket(removeBlockingPacket)
-				go func(player *connplayer.ConnectedPlayer) {
-					// might redo.
-					time.Sleep(50 * time.Millisecond)
-					player.WritePacket(metadataPacket)
-				}(player)
+				player.WritePrepared(removeBlockingPacketPrepared)
 			}
 		}
+		// Send the blocking metadata a moment later with one goroutine,
+		// not one per player: a client spamming this action would
+		// otherwise start a goroutine for every other player each time.
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			for player := range instance.Players.All() {
+				if player.UUID() != p.UUID() {
+					player.WritePrepared(metadataPacketPrepared)
+				}
+			}
+		}()
 	}
 	p.LastPlacementPacket = blockPlacementPacket
 	timer := time.NewTimer(time.Millisecond * 100) // 2 ticks
@@ -881,9 +894,10 @@ func (h *PlayHeldItemChangeHandler) Handle(p *connplayer.ConnectedPlayer, protoP
 		Slot:     types.EquipmentSlotHeldItem,
 		Item:     p.PlayerInventory().GetHeldItem(),
 	}
+	entityEquipmentPacketPrepared := socket.Prepare(entityEquipmentPacket)
 	for player := range instance.Players.All() {
 		if player.UUID() != p.UUID() {
-			player.WritePacket(entityEquipmentPacket)
+			player.WritePrepared(entityEquipmentPacketPrepared)
 		}
 	}
 }
