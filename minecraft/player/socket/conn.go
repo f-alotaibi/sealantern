@@ -35,7 +35,9 @@ type Conn struct {
 	State    types.State
 	Protocol int32
 
-	// frame and frameReader decode the current packet; reused across packets.
+	// frames reads packet frames; frame and frameReader decode the current
+	// packet. All are reused across packets.
+	frames      stream.FrameReader
 	frame       bytes.Reader
 	frameReader *stream.ProtocolReader
 
@@ -177,7 +179,14 @@ func signal(ch chan struct{}) {
 
 // encodeBody writes the packet ID and data into w and returns them. The
 // result aliases w and is only valid until w is used again.
-func encodeBody(w *stream.ProtocolWriter, p protocol.PacketOut, id int) ([]byte, error) {
+func encodeBody(w *stream.ProtocolWriter, p protocol.PacketOut, id int) (body []byte, err error) {
+	// A panic in a packet's Write (e.g. metadata holding the wrong type)
+	// becomes an error: broadcasts encode on the sender's goroutine.
+	defer func() {
+		if r := recover(); r != nil {
+			body, err = nil, fmt.Errorf("panic while encoding: %v", r)
+		}
+	}()
 	w.Reset()
 	w.WriteVarInt(id)
 	if err := p.Write(w); err != nil {
@@ -369,7 +378,7 @@ func (c *Conn) ReadPacket() (id int, pk protocol.PacketIn, err error) {
 	if c.Active() {
 		c.Conn.SetReadDeadline(time.Now().Add(readTimeout))
 	}
-	body, err := stream.ReadFrame(c.Reader, c.Compression, config.LanternConfig.Threshold)
+	body, err := c.frames.Read(c.Reader, c.Compression, config.LanternConfig.Threshold)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -384,6 +393,11 @@ func (c *Conn) ReadPacket() (id int, pk protocol.PacketIn, err error) {
 		c.frameReader.Reset(&c.frame)
 	}
 	pk, err = c.HandlePacket(id, length, c.frameReader)
+	if pk != nil && err == nil {
+		if unread := c.frame.Len() + c.frameReader.Buffered(); unread > 0 {
+			slog.Debug("packet decoder left bytes unread", "type", reflect.TypeOf(pk), "id", id, "unread", unread)
+		}
+	}
 	return id, pk, err
 }
 

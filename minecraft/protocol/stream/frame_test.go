@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
+	"runtime"
 	"testing"
 )
 
@@ -126,5 +127,38 @@ func TestVarIntSize(t *testing.T) {
 		if got := VarIntSize(tc.v); got != len(tc.enc) {
 			t.Errorf("VarIntSize(%d) = %d, want %d", tc.v, got, len(tc.enc))
 		}
+	}
+}
+
+// Decompressing with a fresh zlib reader per frame costs tens of KiB; a
+// FrameReader reuses its decompressor and buffers.
+func TestFrameReaderReusesBuffers(t *testing.T) {
+	big := bytes.Repeat([]byte{0x42}, 300)
+	z := zlibBytes(t, big)
+	dl := varint(len(big))
+	frame := bytes.Join([][]byte{varint(len(dl) + len(z)), dl, z}, nil)
+
+	var fr FrameReader
+	src := bytes.NewReader(nil)
+	br := bufio.NewReader(src)
+	read := func() {
+		src.Reset(frame)
+		br.Reset(src)
+		body, err := fr.Read(br, true, 256)
+		if err != nil || !bytes.Equal(body, big) {
+			t.Fatalf("got %d bytes, %v", len(body), err)
+		}
+	}
+	for range 10 {
+		read() // warm up
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range 100 {
+		read()
+	}
+	runtime.ReadMemStats(&after)
+	if per := (after.TotalAlloc - before.TotalAlloc) / 100; per > 8<<10 {
+		t.Errorf("%d bytes allocated per compressed frame, want under 8 KiB", per)
 	}
 }

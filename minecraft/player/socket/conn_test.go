@@ -3,6 +3,7 @@ package socket
 import (
 	"bufio"
 	"bytes"
+	"log/slog"
 	"net"
 	"runtime"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
+	"github.com/f-alotaibi/sealantern/minecraft/world/metadata"
 	"github.com/f-alotaibi/sealantern/pkg/nbt"
 )
 
@@ -492,5 +494,40 @@ func TestAllowPacketEnforcesRate(t *testing.T) {
 	}
 	if !NewConn(discardConn{}).AllowPacket(0) {
 		t.Fatal("0 must mean unlimited")
+	}
+}
+
+// A packet whose encoding panics (here: metadata holding an int where the
+// protocol needs a byte, an easy mistake for library users) must return
+// an error, not panic. Broadcasts encode on the sender's goroutine, so a
+// panic would drop the sender's connection.
+func TestEncodePanicBecomesError(t *testing.T) {
+	c := NewConn(discardConn{})
+	defer c.Close()
+	c.State = types.PLAY
+	bad := &packet.PacketPlayEntityMetadata{EntityID: 1, Metadata: metadata.MetadataMap{metadata.MetadataIndexStatus: 1}}
+	if err := c.WritePacket(bad); err == nil {
+		t.Error("WritePacket: expected an error")
+	}
+	if err := c.WritePrepared(Prepare(bad)); err == nil {
+		t.Error("WritePrepared: expected an error")
+	}
+}
+
+// Decoders that leave bytes unread usually have a bug; log it at debug level.
+func TestUnreadBytesAreLogged(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(old)
+
+	c, send := pipe(t)
+	c.State = types.STATUS
+	send(frame(0x01, []byte{0, 0, 0, 0, 0, 0, 0, 1}, []byte{9, 9, 9}))
+	if _, _, err := c.ReadPacket(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "unread") {
+		t.Errorf("no log about the 3 unread bytes; got: %s", logs.String())
 	}
 }

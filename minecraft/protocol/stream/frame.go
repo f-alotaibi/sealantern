@@ -51,13 +51,35 @@ func VarIntSize(v int) int {
 }
 
 // ReadFrame reads one packet frame from r and returns its body: the packet
-// ID followed by the packet data, decompressed if needed. Every length the
-// client declares is checked before anything is allocated, so a frame can
-// never make the server allocate more than MaxPacketLength+MaxDataLength.
-//
-// compressed reports whether Set Compression has been sent; threshold is
-// the value that was sent with it.
+// ID followed by the packet data, decompressed if needed. It allocates
+// fresh buffers each call; a connection should use a FrameReader.
 func ReadFrame(r interface {
+	io.Reader
+	io.ByteReader
+}, compressed bool, threshold int) ([]byte, error) {
+	var fr FrameReader
+	return fr.Read(r, compressed, threshold)
+}
+
+// FrameReader reads packet frames like ReadFrame, but reuses its zlib
+// decompressor and buffers across frames. The body it returns is only
+// valid until the next Read. Not safe for concurrent use.
+type FrameReader struct {
+	frame []byte
+	data  []byte
+	br    bytes.Reader
+	zr    io.ReadCloser
+	one   [1]byte
+}
+
+// maxRetainedFrame is the largest buffer a FrameReader keeps between frames.
+const maxRetainedFrame = 64 << 10
+
+// Read reads one frame from r. Every length the client declares is checked
+// before anything is allocated, so a frame can never make it allocate more
+// than MaxPacketLength+MaxDataLength. compressed reports whether Set
+// Compression has been sent; threshold is the value sent with it.
+func (fr *FrameReader) Read(r interface {
 	io.Reader
 	io.ByteReader
 }, compressed bool, threshold int) ([]byte, error) {
@@ -68,7 +90,7 @@ func ReadFrame(r interface {
 	if length <= 0 || length > MaxPacketLength {
 		return nil, fmt.Errorf("bad packet length %d", length)
 	}
-	frame := make([]byte, length)
+	frame := buffer(&fr.frame, length)
 	if _, err := io.ReadFull(r, frame); err != nil {
 		return nil, err
 	}
@@ -76,29 +98,45 @@ func ReadFrame(r interface {
 		return frame, nil
 	}
 
-	br := bytes.NewReader(frame)
-	dataLength, err := DecodeVarInt(br)
+	fr.br.Reset(frame)
+	dataLength, err := DecodeVarInt(&fr.br)
 	if err != nil {
 		return nil, err
 	}
 	if dataLength == 0 {
-		return frame[len(frame)-br.Len():], nil
+		return frame[len(frame)-fr.br.Len():], nil
 	}
 	if dataLength < threshold || dataLength > MaxDataLength {
 		return nil, fmt.Errorf("bad decompressed length %d (threshold %d)", dataLength, threshold)
 	}
-	zr, err := zlib.NewReader(br)
-	if err != nil {
+	if fr.zr == nil {
+		if fr.zr, err = zlib.NewReader(&fr.br); err != nil {
+			fr.zr = nil
+			return nil, fmt.Errorf("decompress packet: %w", err)
+		}
+	} else if err := fr.zr.(zlib.Resetter).Reset(&fr.br, nil); err != nil {
 		return nil, fmt.Errorf("decompress packet: %w", err)
 	}
-	defer zr.Close()
-	data := make([]byte, dataLength)
-	if _, err := io.ReadFull(zr, data); err != nil {
+	data := buffer(&fr.data, dataLength)
+	if _, err := io.ReadFull(fr.zr, data); err != nil {
 		return nil, fmt.Errorf("decompress packet: %w", err)
 	}
 	// The stream must end exactly here; this also verifies the checksum.
-	if n, err := zr.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+	if n, err := fr.zr.Read(fr.one[:]); n != 0 || err != io.EOF {
 		return nil, errors.New("decompressed packet is larger than declared")
 	}
 	return data, nil
+}
+
+// buffer returns *buf resized to n, reusing its storage when it is big
+// enough. Storage above maxRetainedFrame is not kept for the next frame.
+func buffer(buf *[]byte, n int) []byte {
+	if cap(*buf) < n {
+		b := make([]byte, n)
+		if n <= maxRetainedFrame {
+			*buf = b
+		}
+		return b
+	}
+	return (*buf)[:n]
 }
