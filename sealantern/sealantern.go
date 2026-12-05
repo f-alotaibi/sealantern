@@ -334,22 +334,24 @@ func (c *Core) handleConnection(conn *socket.Conn, id int) {
 	if registeredPlayer != nil && registeredPlayer.Conn == conn {
 		c.playerRegistry.UnregisterPlayer(registeredPlayer)
 		if conn.State == types.PLAY {
-			quit := func() {
+			fireQuit := func() {
 				c.Event().Fire(&events.PlayerQuitEvent{
 					Player: registeredPlayer,
 				})
-				for _, instance := range c.instanceList() {
-					instance.QuitPlayer(registeredPlayer)
-				}
-				if registeredPlayer.Team() != nil {
-					registeredPlayer.Team().RemovePlayer(registeredPlayer.Username())
-				}
 			}
-			// Quit on the instance's goroutine, which owns the player.
 			if owner := registeredPlayer.Owner(); owner != nil {
-				owner.Sync(quit)
+				owner.Sync(fireQuit)
 			} else {
-				quit()
+				fireQuit()
+			}
+			// Each instance removes the player on its own goroutine. This
+			// also runs after a join an instance switch has queued, so a
+			// player disconnecting mid-switch isn't left behind.
+			for _, instance := range c.instanceList() {
+				instance.Sync(func() { instance.QuitPlayer(registeredPlayer) })
+			}
+			if registeredPlayer.Team() != nil {
+				registeredPlayer.Team().RemovePlayer(registeredPlayer.Username())
 			}
 		}
 	}
@@ -518,6 +520,10 @@ func (c *Core) SwitchToInstance(p *connplayer.ConnectedPlayer, newInstance *game
 		p.KnownChunkKeys = make(map[chunk.ChunkKey]bool)
 		p.UnlockChunkView()
 		newInstance.Execute(func() {
+			// The player may have disconnected since the switch started.
+			if c.playerRegistry.GetPlayerFromUUID(p.UUID()) != p {
+				return
+			}
 			newInstance.JoinPlayer(p)
 			c.Event().Fire(&events.PlayerSwitchInstanceEvent{
 				Player:          p,

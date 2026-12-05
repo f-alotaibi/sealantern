@@ -509,3 +509,37 @@ func TestInstanceQueueIsBounded(t *testing.T) {
 		t.Fatalf("%d tasks queued on the instance from one connection", n)
 	}
 }
+
+// A player who disconnects in the middle of an instance switch must not be
+// left behind in the new instance: the switch's join runs on the new
+// instance's goroutine after the old instance processed the quit.
+func TestDisconnectDuringInstanceSwitchLeavesNoGhost(t *testing.T) {
+	c, addr := testServer(t)
+	lobby := c.GetGameInstance("lobby")
+	arenaMap := &map_world.Map{Spawn: world.Position{Y: 65}, Dimension: world.OVERWORLD, ChunkMap: map[chunk.ChunkKey]*chunk.Chunk{}}
+	arena := &gameinstance.GameInstance{World: arenaMap, Gamemode: types.CREATIVE, Players: player.NewPlayerRegistry()}
+	c.AddGameInstance("arena", arena)
+
+	cl := dial(t, addr)
+	cl.login("Ghost")
+	cl.until(0x01)
+	p := c.GetPlayerRegistry().GetPlayers()[0]
+
+	lobbyGate, arenaGate := make(chan struct{}), make(chan struct{})
+	lobby.Execute(func() { <-lobbyGate })
+	arena.Execute(func() { <-arenaGate })
+	c.SwitchToInstance(p, arena) // queued on the lobby
+	cl.conn.Close()              // the quit queues behind it
+	time.Sleep(100 * time.Millisecond)
+	close(lobbyGate) // lobby runs the switch (queuing the join on the arena), then the quit
+	waitFor(t, func() bool { return len(c.GetPlayerRegistry().GetPlayers()) == 0 }, "player still registered")
+	time.Sleep(100 * time.Millisecond)
+	close(arenaGate) // now the arena runs the queued join
+	time.Sleep(100 * time.Millisecond)
+
+	var ghosts int
+	arena.Sync(func() { ghosts = len(arena.Players.GetPlayers()) })
+	if ghosts != 0 {
+		t.Fatalf("%d disconnected player(s) left in the new instance", ghosts)
+	}
+}
