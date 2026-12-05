@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/f-alotaibi/sealantern/minecraft/blocks"
 	"github.com/f-alotaibi/sealantern/minecraft/player"
@@ -15,7 +16,14 @@ import (
 type Map struct {
 	Spawn     world.Position
 	Dimension world.Dimension
-	ChunkMap  map[chunk.ChunkKey]*chunk.Chunk
+	// ChunkMap may be filled directly while building the world; once
+	// players use the map, go through its methods, which hold mu.
+	ChunkMap map[chunk.ChunkKey]*chunk.Chunk
+
+	// mu guards ChunkMap and the chunks' blocks and cached data.
+	// Connections and the tick loop use the map concurrently, and
+	// concurrent writes to a Go map are a fatal error.
+	mu sync.Mutex
 }
 
 // MinY and MaxY bound the block Y coordinates a 1.8 world can hold.
@@ -33,10 +41,13 @@ func (m *Map) SetBlockByID(x, y, z int, fullId uint16) {
 	if y < MinY || y > MaxY {
 		return
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	// >> and & floor towards negative infinity, unlike / and %.
-	chunk := m.GetChunk(int32(x>>4), int32(z>>4))
+	chunk := m.chunkLocked(int32(x>>4), int32(z>>4))
 	chunkSection := chunk.GetSection(y>>4, m.Dimension == world.OVERWORLD)
 	chunkSection.SetBlock(x&15, y&15, z&15, fullId)
+	chunk.Invalidate()
 }
 
 // GetBlock returns the block at x, y, z. Positions outside MinY..MaxY are air.
@@ -44,7 +55,9 @@ func (m *Map) GetBlock(x, y, z int) blocks.Block {
 	if y < MinY || y > MaxY {
 		return blocks.Block{}
 	}
-	chunk := m.GetChunk(int32(x>>4), int32(z>>4))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	chunk := m.chunkLocked(int32(x>>4), int32(z>>4))
 	chunkSection := chunk.GetSection(y>>4, m.Dimension == world.OVERWORLD)
 	fullId := int(chunkSection.Palette.GetContent()[chunkSection.Blocks[(y&15)<<8|(z&15)<<4|(x&15)]])
 	return blocks.Block{
@@ -54,6 +67,13 @@ func (m *Map) GetBlock(x, y, z int) blocks.Block {
 }
 
 func (m *Map) GetChunk(x int32, z int32) *chunk.Chunk {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.chunkLocked(x, z)
+}
+
+// chunkLocked returns the chunk at x, z, creating it if needed; the caller holds mu.
+func (m *Map) chunkLocked(x int32, z int32) *chunk.Chunk {
 	key := chunk.ChunkKey{X: x, Z: z}
 	c, ok := m.ChunkMap[key]
 	if ok {
@@ -119,12 +139,14 @@ func (m *Map) SendChunksAroundPlayer(p player.IPlayer) (map[chunk.ChunkKey]bool,
 	skyLight := m.Dimension == world.OVERWORLD
 	packets := make([]packet.PacketPlayChunkData, 0)
 	for _, key := range newChunksSlice {
-		c := m.GetChunk(key.X, key.Z)
+		m.mu.Lock()
+		c := m.chunkLocked(key.X, key.Z)
 		data, bitmask := c.Data()
 		if len(data) == 0 {
 			c.Reload(skyLight)
 			data, bitmask = c.Data()
 		}
+		m.mu.Unlock()
 		messageSize := 10 + len(data)
 		if bulkSize+messageSize > 0x1fffef {
 			p.WritePacket(&packet.PacketPlayMapChunkBulk{
@@ -164,6 +186,8 @@ func (m *Map) SendChunksAroundPlayer(p player.IPlayer) (map[chunk.ChunkKey]bool,
 }
 
 func (m *Map) Copy() *Map {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var chunkMap map[chunk.ChunkKey]*chunk.Chunk = make(map[chunk.ChunkKey]*chunk.Chunk)
 	for key, chunkValue := range m.ChunkMap {
 		var sectionSlice [16]*chunk.ChunkSection

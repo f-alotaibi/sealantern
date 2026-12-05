@@ -43,6 +43,13 @@ func (chunk *Chunk) GetSection(y int, skylight bool) *ChunkSection {
 	return c
 }
 
+// Invalidate drops the cached wire data after the chunk's blocks change;
+// it is rebuilt by Reload the next time the chunk is sent.
+func (chunk *Chunk) Invalidate() {
+	chunk.data = nil
+	chunk.bitmask = 0
+}
+
 func (chunk *Chunk) Reload(skyLight bool) {
 	data, bitmask := chunk.getData(skyLight, true)
 	chunk.data = data
