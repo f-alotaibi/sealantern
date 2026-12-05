@@ -1,17 +1,16 @@
 package sealantern
 
 import (
-	"bufio"
-	"bytes"
-	"compress/zlib"
-	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand"
 	"net"
 	"os"
 	"reflect"
+	"runtime/debug"
 	"time"
 	"uuid"
 
@@ -22,7 +21,6 @@ import (
 	"github.com/f-alotaibi/sealantern/minecraft/protocol"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packethandler"
-	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
 	"github.com/f-alotaibi/sealantern/minecraft/world"
 	"github.com/f-alotaibi/sealantern/minecraft/world/chunk"
@@ -135,13 +133,7 @@ func (c *Core) handleConnection(conn *socket.Conn, id int) {
 
 	slog.Info("connected", "remote", conn.RemoteAddr().String(), "conn", id)
 
-	for {
-		var err error
-		_, err = c.readPacket(conn)
-		if err != nil {
-			break
-		}
-	}
+	c.readLoop(conn, id)
 
 	if conn.State == types.PLAY {
 		registeredPlayer := c.playerRegistry.GetPlayerFromUUID(conn.UUID)
@@ -160,6 +152,25 @@ func (c *Core) handleConnection(conn *socket.Conn, id int) {
 	}
 	conn.Disconnected = true
 	slog.Info("disconnected", "remote", conn.RemoteAddr().String(), "conn", id)
+}
+
+// readLoop reads and handles packets until the connection fails. A panic
+// while handling a packet is logged and ends only this connection, so the
+// caller's cleanup still runs.
+func (c *Core) readLoop(conn *socket.Conn, id int) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("panic while handling connection", "conn", id, "remote", conn.RemoteAddr().String(), "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	for {
+		if _, err := c.readPacket(conn); err != nil {
+			if !errors.Is(err, io.EOF) {
+				slog.Debug("closing connection", "conn", id, "err", err)
+			}
+			return
+		}
+	}
 }
 
 func (c *Core) GetConfig(config any) {
@@ -197,92 +208,16 @@ func (c *Core) GetInstanceFromUUID(uuid uuid.UUID) *gameinstance.GameInstance {
 	return nil
 }
 
-func (c *Core) readPacket(conn *socket.Conn) (packet protocol.PacketIn, err error) {
-	if conn.Compression {
-		return c.readPacketWithCompression(conn)
+func (c *Core) readPacket(conn *socket.Conn) (protocol.PacketIn, error) {
+	id, pk, err := conn.ReadPacket()
+	if err != nil || pk == nil {
+		return pk, err
 	}
-	return c.readPacketWithoutCompression(conn)
-}
-
-func (c *Core) readPacketWithoutCompression(conn *socket.Conn) (packet protocol.PacketIn, err error) {
-	length, err := conn.Reader.ReadVarInt()
-	if err != nil {
-		return
+	if config.LanternConfig.Logs && id != 0x03 {
+		slog.Debug("packet in", "state", conn.State, "id", id, "type", reflect.TypeOf(pk), "packet", fmt.Sprint(pk))
 	}
-
-	id, err := conn.Reader.ReadVarInt()
-	if err != nil {
-		return
-	}
-	packet, err = conn.HandlePacket(id, length, conn.Reader)
-	if err != nil {
-		return
-	} else if packet != nil {
-		if config.LanternConfig.Logs {
-			if id != 0x03 {
-				slog.Debug("packet in", "id", id, "type", reflect.TypeOf(packet), "packet", fmt.Sprint(packet))
-			}
-		}
-		packethandler.ExecutePacketHandler(conn, packet, id, c.playerRegistry)
-	}
-	return
-}
-
-func (c *Core) readPacketWithCompression(conn *socket.Conn) (packet protocol.PacketIn, err error) {
-	packetLength, err := conn.Reader.ReadVarInt()
-	if err != nil {
-		return
-	}
-
-	dataLength, err := conn.Reader.ReadVarInt()
-	if err != nil {
-		return
-	}
-	dataLengthLength := binary.PutUvarint(conn.Reader.Buffer[:], uint64(dataLength))
-	length := packetLength - dataLengthLength
-	var id int
-	if dataLength == 0 {
-		id, err = conn.Reader.ReadVarInt()
-		if err != nil {
-			return
-		}
-		packet, err = conn.HandlePacket(id, length, conn.Reader)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		var compressed []byte = make([]byte, length)
-		conn.Reader.Read(compressed)
-		var uncompressed []byte = make([]byte, dataLength)
-		r, err := zlib.NewReader(bytes.NewReader(compressed))
-		if err != nil {
-			return nil, err
-		}
-		r.Read(uncompressed)
-		r.Close()
-		uncompressedReader := &stream.ProtocolReader{
-			Reader: bufio.NewReader(bytes.NewBuffer(uncompressed)),
-		}
-
-		id, err = uncompressedReader.ReadVarInt()
-		if err != nil {
-			return nil, err
-		}
-		packet, err = conn.HandlePacket(id, len(uncompressed), uncompressedReader) // length is not mentioned compressed data
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if packet != nil {
-		if config.LanternConfig.Logs {
-			if id != 0x03 {
-				slog.Debug("packet in (uncompressed)", "state", conn.State, "id", id, "type", reflect.TypeOf(packet), "packet", fmt.Sprint(packet))
-			}
-		}
-		packethandler.ExecutePacketHandler(conn, packet, id, c.playerRegistry)
-	}
-	return
+	packethandler.ExecutePacketHandler(conn, pk, id, c.playerRegistry)
+	return pk, nil
 }
 
 func (c *Core) SwitchToInstance(p *connplayer.ConnectedPlayer, newInstance *gameinstance.GameInstance) {

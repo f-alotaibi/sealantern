@@ -67,8 +67,10 @@ func (packet *PacketPlayEntityEffect) Write(w *stream.ProtocolWriter) (err error
 ```
 
 The signature for serverbound is `Read(r *stream.ProtocolReader, length int) error`.
-`length` is the packet's data length. Use it only for "rest of packet"
-fields such as plugin message data, and bound-check it.
+`length` is the number of packet data bytes (excluding the packet ID), and
+the reader is bounded to the frame. Use it only for "rest of packet" fields
+such as plugin message data: subtract earlier fields with
+`stream.VarIntSize` and reject negative results.
 
 **Untrusted input.** In `Read`, never allocate or loop on a client-supplied
 count without a sane upper bound, and never index with client-supplied

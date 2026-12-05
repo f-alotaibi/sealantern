@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -25,18 +24,7 @@ type ProtocolReader struct {
 // ReadVarInt reads a Minecraft VarInt: a 32-bit two's complement integer
 // encoded in at most 5 bytes, 7 bits per byte, least significant group first.
 func (r *ProtocolReader) ReadVarInt() (i int, err error) {
-	var v uint32
-	for n := range 5 {
-		b, err := r.ReadByte()
-		if err != nil {
-			return 0, err
-		}
-		v |= uint32(b&0x7f) << (7 * n)
-		if b&0x80 == 0 {
-			return int(int32(v)), nil
-		}
-	}
-	return 0, errors.New("VarInt is too big")
+	return DecodeVarInt(r)
 }
 
 func (r *ProtocolReader) ReadBool() (b bool, err error) {
@@ -119,6 +107,9 @@ func (r *ProtocolReader) ReadString() (s string, err error) {
 	if err != nil {
 		return "", err
 	}
+	if length < 0 || length > MaxStringBytes {
+		return "", fmt.Errorf("bad string length %d", length)
+	}
 	buffer := make([]byte, length)
 	_, err = io.ReadFull(r, buffer)
 	if err != nil {
@@ -127,10 +118,17 @@ func (r *ProtocolReader) ReadString() (s string, err error) {
 	return string(buffer), nil
 }
 
+// ReadByteArray reads exactly length bytes. Callers must bound length;
+// within a frame it is at most MaxDataLength.
 func (r *ProtocolReader) ReadByteArray(length int) (data []byte, err error) {
+	if length < 0 || length > MaxDataLength {
+		return nil, fmt.Errorf("bad byte array length %d", length)
+	}
 	data = make([]byte, length)
-	_, err = r.Read(data)
-	return data, err
+	if _, err = io.ReadFull(r, data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 func (r *ProtocolReader) ReadNBTCompound() (tag nbt.Compound, err error) {

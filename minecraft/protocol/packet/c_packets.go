@@ -1,6 +1,7 @@
 package packet
 
 import (
+	"fmt"
 	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/stream"
@@ -141,7 +142,12 @@ func (packet *PacketPlayPluginMessage) Read(r *stream.ProtocolReader, length int
 	if err != nil {
 		return
 	}
-	packet.Data, err = r.ReadByteArray(length - len(packet.Channel) - 2)
+	// length counts the packet's data bytes; the rest after the channel is the payload.
+	dataLength := length - stream.VarIntSize(len(packet.Channel)) - len(packet.Channel)
+	if dataLength < 0 {
+		return fmt.Errorf("plugin message: length %d shorter than channel %q", length, packet.Channel)
+	}
+	packet.Data, err = r.ReadByteArray(dataLength)
 	if err != nil {
 		return
 	}

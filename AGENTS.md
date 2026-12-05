@@ -103,10 +103,15 @@ scripts/smoke.sh       Used by `make smoke` and CI
 ## How it works
 
 **Connection lifecycle.** `Core.Start` accepts TCP connections and runs
-`handleConnection` in a goroutine per connection. It loops `readPacket`:
-read the frame (zlib-compressed after Set Compression if enabled), look up
-the packet type by `(state, id)` in `packet_registry.go`, decode with
-`Read`, then dispatch through `packethandler.ExecutePacketHandler`.
+`handleConnection` in a goroutine per connection. It loops
+`Conn.ReadPacket`, which reads one whole frame with `stream.ReadFrame`.
+That function enforces vanilla's size limits and decompresses the frame
+after Set Compression. `ReadPacket` then looks up the packet type by
+`(state, id)` in `packet_registry.go` and decodes it with `Read` **from that
+frame only**, so a decoder can't desynchronise the stream. The result is
+dispatched through `packethandler.ExecutePacketHandler`. A panic while
+handling a packet is recovered in `readLoop` and drops only that
+connection.
 Handshake, Status and Login handlers get the `*socket.Conn`. Play handlers
 get the `*connplayer.ConnectedPlayer`, looked up by the connection's UUID.
 
@@ -148,14 +153,18 @@ unsynchronized shared state, and use `go test -race` when touching this area.
 
 - **Treat all client input as hostile.** Packets come from untrusted
   clients. Never index, allocate or loop based on a client-supplied
-  length or coordinate without bounds checks. A panic in a connection
-  goroutine currently takes down the whole server: there is no `recover`
-  there yet. See `pkg/nbt/read.go` and `Map.GetBlock` for the expected
-  style.
+  length or coordinate without bounds checks. Frames are capped
+  (`stream.MaxPacketLength`, `MaxDataLength`, `MaxStringBytes`), but a
+  decoder must still check any count it reads before allocating or looping
+  on it. A panic only drops the one connection, but it is still a bug. See
+  `pkg/nbt/read.go`, `stream.ReadFrame` and `Map.GetBlock` for the
+  expected style.
 - **Packets** follow the existing shape: a struct with exported fields,
   `Read(r *stream.ProtocolReader, length int) error` and/or
   `Write(w *stream.ProtocolWriter) error`, fields in wire order, returning
-  the first error. Name them after the protocol page:
+  the first error. In `Read`, `length` is the number of packet data bytes
+  (excluding the packet ID). Use `stream.VarIntSize` when a "rest of packet"
+  field has to subtract earlier fields. Name them after the protocol page:
   `PacketPlay<Name>`, `PacketLogin<Name>`, `PacketStatus<Name>`. Where a
   name exists in both directions the clientbound one gets a `Client` suffix
   (`PacketPlayPlayerPositionAndLookClient`). Register IDs in

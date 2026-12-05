@@ -31,6 +31,10 @@ type Conn struct {
 	ProxyData   []string
 	packetMutex sync.Mutex
 
+	// frame and frameReader decode the current packet; reused across packets.
+	frame       bytes.Reader
+	frameReader *stream.ProtocolReader
+
 	State        types.State
 	Protocol     int32
 	Disconnected bool
@@ -144,30 +148,37 @@ func (c *Conn) writePacketWithCompression(packet protocol.PacketOut, id int16) (
 	return nil
 }
 
+// ReadPacket reads the next packet frame and decodes it. Decoding reads
+// only from that frame, so a decoder that reads too little or too much
+// cannot desynchronise the stream. pk is nil for packets the server does
+// not know; they are skipped.
+func (c *Conn) ReadPacket() (id int, pk protocol.PacketIn, err error) {
+	body, err := stream.ReadFrame(c.Reader, c.Compression, config.LanternConfig.Threshold)
+	if err != nil {
+		return 0, nil, err
+	}
+	c.frame.Reset(body)
+	if id, err = stream.DecodeVarInt(&c.frame); err != nil {
+		return 0, nil, err
+	}
+	length := c.frame.Len()
+	if c.frameReader == nil {
+		c.frameReader = &stream.ProtocolReader{Reader: bufio.NewReaderSize(&c.frame, 16)}
+	} else {
+		c.frameReader.Reset(&c.frame)
+	}
+	pk, err = c.HandlePacket(id, length, c.frameReader)
+	return id, pk, err
+}
+
+// HandlePacket decodes packet id from reader, which holds length bytes of
+// packet data. It returns nil for packets unknown in the current state.
 func (c *Conn) HandlePacket(id int, length int, reader *stream.ProtocolReader) (handledPacket protocol.PacketIn, err error) {
 	typ := packet.GetPacketTypeFromRegistry(c.State, id)
 
 	if typ == nil {
 		if config.LanternConfig.Logs {
 			slog.Debug("unknown packet", "state", c.State, "id", id)
-		}
-
-		var buff []byte
-		nbr := 0
-		if length > 500 {
-			buff = make([]byte, 500)
-		} else {
-			buff = make([]byte, length)
-		}
-
-		for nbr < length {
-			if length-nbr > 500 {
-				reader.Read(buff)
-				nbr += 500
-			} else {
-				reader.Read(buff[:length-nbr])
-				nbr = length
-			}
 		}
 		return nil, nil
 	}

@@ -8,26 +8,18 @@ each section. Each one should be its own PR with tests.
 
 These are real bugs in the current code. Fixes need a regression test.
 
-1. **A panic in any handler kills the server.** `Core.handleConnection`
-   (`sealantern/sealantern.go`) has no `recover`. Add one per connection
-   that logs and disconnects only that player.
-2. **Short reads on compressed packets.** `readPacketWithCompression` uses
-   `conn.Reader.Read(compressed)` and `r.Read(uncompressed)`, which can
-   return fewer bytes than asked. It should use `io.ReadFull`, check that
-   the decompressed size equals `dataLength`, and bound `dataLength`, since
-   a client can claim a huge size and force a large allocation.
-3. **Duplicate entity IDs.** `entitymanager.NextEID` does `Add(1)` then
+1. **Duplicate entity IDs.** `entitymanager.NextEID` does `Add(1)` then
    `Load()`, so two concurrent callers can get the same ID. Use
    `return eid.Add(1)`.
-4. **Data races on shared state.** `Core.instances` is written by
+2. **Data races on shared state.** `Core.instances` is written by
    `AddGameInstance` and read by the tick goroutine and every connection.
    Player registries, world maps and player fields are touched from the
    connection, tick and keepalive goroutines without a consistent locking
    model. Needs a deliberate design (see "Threading model" below), not
    scattered mutexes.
-5. **Leftover debug print.** `LoginStartHandler` (`handlers/handlers.go`)
+3. **Leftover debug print.** `LoginStartHandler` (`handlers/handlers.go`)
    calls `println(p.Protocol)` on a version mismatch. Use `slog`.
-6. **BungeeCord UUID parse errors are ignored.** In bungee mode,
+4. **BungeeCord UUID parse errors are ignored.** In bungee mode,
    `uuid.Parse(proxyData[2])` errors are dropped and the player gets a nil
    UUID. They should be disconnected instead.
 
