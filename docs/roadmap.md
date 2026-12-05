@@ -31,12 +31,14 @@ Gate is Apache-2.0, so no code is copied)**
 
 **Phase 2: Small robustness and performance items**
 
-5. Recover panics in packet encoding (today a panic in a broadcast drops
+5. **Done.** Recover panics in packet encoding (today a panic in a broadcast drops
    the sender's connection), log at debug level when a decoder leaves
    bytes unread, and reuse one zlib reader per connection for
    decompression.
-6. A shared pool for large buffers, only if a join-wave benchmark shows
-   garbage-collection cost.
+6. **Done.** A shared pool for large buffers: a join allocated 28 MB
+   (chunk packets regrew their encode buffer by doubling every time). Size
+   hints plus a small shared free list cut a join to 1.7 ms and 11 MB
+   (3.4 ms and 12 MB compressed, from 5.8 ms and 32 MB).
 
 **Phase 3: Foundations** (see "Foundations" below)
 

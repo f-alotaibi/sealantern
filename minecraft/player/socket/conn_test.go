@@ -531,3 +531,33 @@ func TestUnreadBytesAreLogged(t *testing.T) {
 		t.Errorf("no log about the 3 unread bytes; got: %s", logs.String())
 	}
 }
+
+// Encoding a large chunk packet used to grow its buffer by repeated
+// doubling, from scratch every time (about 3.5x the packet size in
+// allocations). With a size hint and pooled large buffers, steady state
+// costs little more than the one copy into the send buffer.
+func TestLargePacketEncodingAllocations(t *testing.T) {
+	defer setFlushDelay(0)()
+	data := bytes.Repeat([]byte{1}, 64<<10)
+	bulk := &packet.PacketPlayMapChunkBulk{Skylight: true}
+	for i := range 16 { // 16 chunks of 64 KiB: about 1 MiB
+		bulk.Packets = append(bulk.Packets, packet.PacketPlayChunkData{X: int32(i), Data: data})
+	}
+	c := NewConn(discardConn{})
+	defer c.Close()
+	for range 3 {
+		c.WritePacket(bulk) // warm up
+	}
+	time.Sleep(20 * time.Millisecond)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range 10 {
+		c.WritePacket(bulk)
+		time.Sleep(5 * time.Millisecond) // let the writer drain
+	}
+	runtime.ReadMemStats(&after)
+	per := (after.TotalAlloc - before.TotalAlloc) / 10
+	if limit := uint64(1.5 * float64(16*len(data))); per > limit {
+		t.Errorf("%d KiB allocated per 1 MiB packet, want under %d KiB", per>>10, limit>>10)
+	}
+}

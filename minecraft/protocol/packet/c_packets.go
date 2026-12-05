@@ -793,6 +793,15 @@ type PacketPlayMapChunkBulk struct {
 	Skylight bool
 }
 
+// SizeHint returns the encoded size, so the encoder can size its buffer once.
+func (packet *PacketPlayMapChunkBulk) SizeHint() int {
+	n := 1 + 5
+	for _, entry := range packet.Packets {
+		n += 10 + len(entry.Data)
+	}
+	return n
+}
+
 func (packet *PacketPlayMapChunkBulk) Write(w *stream.ProtocolWriter) (err error) {
 	w.WriteBool(packet.Skylight)
 	w.WriteVarInt(len(packet.Packets))
@@ -813,6 +822,11 @@ type PacketPlayChunkData struct {
 	GroundUp       bool
 	SectionBitMask uint16
 	Data           []byte
+}
+
+// SizeHint returns the encoded size, so the encoder can size its buffer once.
+func (packet *PacketPlayChunkData) SizeHint() int {
+	return 4 + 4 + 1 + 2 + 5 + len(packet.Data)
 }
 
 func (packet *PacketPlayChunkData) Write(w *stream.ProtocolWriter) (err error) {

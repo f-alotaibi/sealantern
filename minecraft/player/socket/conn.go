@@ -128,7 +128,14 @@ func (c *Conn) writePacketLocked(packetOut protocol.PacketOut) error {
 	if id == -1 {
 		return nil
 	}
-	body, err := encodeBody(&c.scratch, packetOut, int(id))
+	scratch := &c.scratch
+	if sizeHint(packetOut) > maxRetainedBuffer {
+		// Large packets (chunk data) borrow a buffer shared across
+		// connections instead of growing a fresh one every time.
+		scratch = getLargeWriter()
+		defer putLargeWriter(scratch)
+	}
+	body, err := encodeBody(scratch, packetOut, int(id))
 	if err != nil {
 		return fmt.Errorf("encode %T: %w", packetOut, err)
 	}
@@ -188,6 +195,7 @@ func encodeBody(w *stream.ProtocolWriter, p protocol.PacketOut, id int) (body []
 		}
 	}()
 	w.Reset()
+	w.Grow(5 + sizeHint(p))
 	w.WriteVarInt(id)
 	if err := p.Write(w); err != nil {
 		return nil, err
@@ -231,6 +239,41 @@ func appendVarInt(dst []byte, v int) []byte {
 		u >>= 7
 	}
 	return append(dst, byte(u))
+}
+
+// sizeHint returns a packet's encoded size if it can tell (chunk packets
+// can), or 0.
+func sizeHint(p protocol.PacketOut) int {
+	if h, ok := p.(interface{ SizeHint() int }); ok {
+		return h.SizeHint()
+	}
+	return 0
+}
+
+// largeWriters is a small free list of encode buffers for packets above
+// maxRetainedBuffer (chunk data), shared by all connections. Unlike a
+// sync.Pool it isn't emptied by garbage collection, which large
+// allocations trigger often, so reuse is reliable; it holds at most
+// cap(largeWriters) buffers of at most a frame each.
+var largeWriters = make(chan *stream.ProtocolWriter, 4)
+
+func getLargeWriter() *stream.ProtocolWriter {
+	select {
+	case w := <-largeWriters:
+		return w
+	default:
+		return new(stream.ProtocolWriter)
+	}
+}
+
+func putLargeWriter(w *stream.ProtocolWriter) {
+	if w.Cap() > stream.MaxPacketLength+64 {
+		return // don't keep anything bigger than a frame
+	}
+	select {
+	case largeWriters <- w:
+	default: // the list is full; let it be collected
+	}
 }
 
 // zlib writers are large, so they are pooled rather than kept per connection.
