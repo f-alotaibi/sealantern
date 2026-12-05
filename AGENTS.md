@@ -144,11 +144,16 @@ connection.
 ID comes from the type via `clientBoundPackets`; an unregistered type is
 silently dropped (ID -1). `WritePacket` encodes the packet in the calling
 goroutine, so it returns encoding errors and you may reuse the struct
-afterwards. It then queues the frame; it never blocks on the network and
-is safe from any goroutine. Each connection has a writer goroutine with a
-30s write deadline, and a client whose queue passes 8 MiB is dropped, so
-one slow client can't stall others. Reads have a 30s deadline, as in
-vanilla.
+afterwards. It then appends the frame to the connection's pending
+buffer; it never blocks on the network and is safe from any goroutine.
+Each connection has a writer goroutine that collects packets for
+`socket.FlushDelay` (2 ms by default) and sends them in one write, with a
+30s write deadline. A client more than 8 MiB behind is dropped, so one
+slow client can't stall others. Reads have a 30s deadline, as in vanilla.
+**When sending the same packet to many players, encode it once with
+`socket.Prepare` and send it with `WritePrepared`** (see
+`GameInstance.MovePlayer`). Per-recipient `WritePacket` in a broadcast
+loop re-encodes, and re-compresses, the packet for every player.
 
 **Events.** `server.Event()` is a `pkg/event` manager. Subscribe with the
 generic helper `event.Subscribe(server.Event(), priority, func(e *events.X) {...})`.

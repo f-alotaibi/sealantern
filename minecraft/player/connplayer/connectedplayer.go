@@ -88,6 +88,12 @@ func (p *ConnectedPlayer) Disconnect(message component.IChatComponent) {
 	p.Conn.Disconnect(message)
 }
 
+// WritePrepared sends a packet prepared with socket.Prepare; use it when
+// sending the same packet to many players.
+func (p *ConnectedPlayer) WritePrepared(packet *socket.Prepared) error {
+	return p.Conn.WritePrepared(packet)
+}
+
 func (p *ConnectedPlayer) WritePacket(packet protocol.PacketOut) error {
 	return p.Conn.WritePacket(packet)
 }

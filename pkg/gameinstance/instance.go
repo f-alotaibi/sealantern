@@ -6,6 +6,7 @@ import (
 
 	"github.com/f-alotaibi/sealantern/minecraft/player"
 	"github.com/f-alotaibi/sealantern/minecraft/player/connplayer"
+	"github.com/f-alotaibi/sealantern/minecraft/player/socket"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol"
 	"github.com/f-alotaibi/sealantern/minecraft/protocol/packet"
 	"github.com/f-alotaibi/sealantern/minecraft/types"
@@ -124,9 +125,10 @@ func (instance *GameInstance) QuitPlayer(p *connplayer.ConnectedPlayer) error {
 		EntityIDs: make([]int32, 0),
 	}
 	packetDestroyEntities.EntityIDs = append(packetDestroyEntities.EntityIDs, p.ID())
+	listItem, destroy := socket.Prepare(packetPlayerListItem), socket.Prepare(packetDestroyEntities)
 	for _, player := range instance.Players.GetPlayers() {
-		player.WritePacket(packetPlayerListItem)
-		player.WritePacket(packetDestroyEntities)
+		player.WritePrepared(listItem)
+		player.WritePrepared(destroy)
 	}
 	return nil
 }
@@ -168,11 +170,17 @@ func (instance *GameInstance) MovePlayer(p *connplayer.ConnectedPlayer, from wor
 			HeadYaw:  to.IntYaw(),
 		}
 	}
+	// Encode once for all viewers instead of once per viewer.
+	move := socket.Prepare(movePacket)
+	var headRotation *socket.Prepared
+	if headRotationPacket != nil {
+		headRotation = socket.Prepare(headRotationPacket)
+	}
 	for _, player := range instance.Players.GetPlayers() {
 		if player.UUID() != p.UUID() {
-			player.WritePacket(movePacket)
-			if headRotationPacket != nil {
-				player.WritePacket(headRotationPacket)
+			player.WritePrepared(move)
+			if headRotation != nil {
+				player.WritePrepared(headRotation)
 			}
 		}
 	}

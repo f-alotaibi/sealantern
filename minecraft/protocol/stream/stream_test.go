@@ -135,3 +135,23 @@ func TestReadNBTCompoundIsBudgeted(t *testing.T) {
 		t.Fatalf("got %v, want nbt.ErrTooLarge", err)
 	}
 }
+
+func TestWriterHelpersDoNotAllocate(t *testing.T) {
+	var w ProtocolWriter
+	w.Grow(1024)
+	allocs := testing.AllocsPerRun(100, func() {
+		w.Reset()
+		w.WriteUInt16(1)
+		w.WriteUInt32(2)
+		w.WriteUInt64(3)
+		w.WriteInt16(-4)
+		w.WriteInt32(-5)
+		w.WriteFloat32(1.5)
+		w.WriteFloat64(2.5)
+		w.WriteLittleEndianUInt16(6)
+		w.WriteVarInt(300)
+	})
+	if allocs != 0 {
+		t.Errorf("writer helpers allocate %.0f times per run, want 0", allocs)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"reflect"
@@ -43,16 +44,18 @@ type Conn struct {
 	// pending. writeLoop, which owns the socket's write side, sends
 	// everything pending in one write.
 	writeMu       sync.Mutex
-	outMu         sync.Mutex // guards pending and closeWriteReq
+	scratch       stream.ProtocolWriter // packet body being encoded; guarded by writeMu
+	outMu         sync.Mutex            // guards pending and closeWriteReq
 	pending       []byte
 	closeWriteReq bool
 	wake          chan struct{} // capacity 1: "pending has data"
-	queuedBytes   atomic.Int64  // pending plus the batch being written
+	flushNow      chan struct{} // capacity 1: "don't wait for the flush window"
+	flushDelay    time.Duration
+	queuedBytes   atomic.Int64 // pending plus the batch being written
 	closed        chan struct{}
 	closeOnce     sync.Once
 	disconnected  atomic.Bool
 	keepAlive     atomic.Int64
-	zw            *zlib.Writer
 }
 
 // Limits for a connection. Variables so tests can shorten them.
@@ -66,6 +69,19 @@ var (
 	maxQueuedBytes int64 = 8 << 20
 )
 
+// FlushDelay is how long a connection collects outgoing packets before
+// writing them, so a burst goes out in one system call. Zero writes as
+// soon as the writer is free. The client only processes packets 20 times
+// a second, so a few milliseconds are invisible to players. It applies to
+// connections created after it is set.
+var FlushDelay = DefaultFlushDelay
+
+// DefaultFlushDelay is FlushDelay's initial value.
+const DefaultFlushDelay = 2 * time.Millisecond
+
+// flushBytes ends the flush window early once this much is pending.
+const flushBytes = 64 << 10
+
 // disconnectGrace is how long a disconnected client may keep its side open.
 const disconnectGrace = time.Second
 
@@ -75,11 +91,13 @@ const maxRetainedBatch = 256 << 10
 
 func NewConn(conn net.Conn) *Conn {
 	c := &Conn{
-		Conn:   conn,
-		Reader: &stream.ProtocolReader{Reader: bufio.NewReader(conn)},
-		State:  types.HANDSHAKING,
-		wake:   make(chan struct{}, 1),
-		closed: make(chan struct{}),
+		Conn:       conn,
+		Reader:     &stream.ProtocolReader{Reader: bufio.NewReader(conn)},
+		State:      types.HANDSHAKING,
+		wake:       make(chan struct{}, 1),
+		flushNow:   make(chan struct{}, 1),
+		flushDelay: FlushDelay,
+		closed:     make(chan struct{}),
 	}
 	go c.writeLoop()
 	return c
@@ -103,72 +121,168 @@ func (c *Conn) writePacketLocked(packetOut protocol.PacketOut) error {
 	if id == -1 {
 		return nil
 	}
-	frame, err := c.encode(packetOut, int(id))
+	body, err := encodeBody(&c.scratch, packetOut, int(id))
 	if err != nil {
 		return fmt.Errorf("encode %T: %w", packetOut, err)
 	}
 	if config.LanternConfig.Logs && id != 0x26 {
 		slog.Debug("packet out", "id", id, "type", reflect.TypeOf(packetOut), "packet", fmt.Sprint(packetOut))
 	}
-	if c.queuedBytes.Add(int64(len(frame))) > maxQueuedBytes {
+	return c.enqueue(body, nil)
+}
+
+// enqueue appends a frame to the pending buffer and wakes the writer:
+// either the frame for body, or an already built frame. A client more
+// than maxQueuedBytes behind is dropped.
+func (c *Conn) enqueue(body, frame []byte) error {
+	c.outMu.Lock()
+	before := len(c.pending)
+	if frame != nil {
+		c.pending = append(c.pending, frame...)
+	} else {
+		c.pending = appendFrame(c.pending, body, c.Compression)
+	}
+	n := len(c.pending) - before
+	if c.queuedBytes.Add(int64(n)) > maxQueuedBytes {
+		c.pending = c.pending[:before]
+		c.outMu.Unlock()
 		slog.Debug("dropping slow client", "remote", c.RemoteAddr().String(), "queued", c.queuedBytes.Load())
 		c.Close()
 		return errors.New("send queue full")
 	}
-	c.outMu.Lock()
-	c.pending = append(c.pending, frame...)
+	full := len(c.pending) >= flushBytes
 	c.outMu.Unlock()
-	c.signal()
+	signal(c.wake)
+	if full {
+		signal(c.flushNow)
+	}
 	return nil
 }
 
-func (c *Conn) signal() {
+func signal(ch chan struct{}) {
 	select {
-	case c.wake <- struct{}{}:
+	case ch <- struct{}{}:
 	default: // already signalled
 	}
 }
 
-// encode returns the full frame for a packet: length, then the packet ID
-// and data, compressed according to the protocol once compression is on.
-func (c *Conn) encode(p protocol.PacketOut, id int) ([]byte, error) {
-	var body stream.ProtocolWriter
-	body.WriteVarInt(id)
-	if err := p.Write(&body); err != nil {
+// encodeBody writes the packet ID and data into w and returns them. The
+// result aliases w and is only valid until w is used again.
+func encodeBody(w *stream.ProtocolWriter, p protocol.PacketOut, id int) ([]byte, error) {
+	w.Reset()
+	w.WriteVarInt(id)
+	if err := p.Write(w); err != nil {
 		return nil, err
 	}
-	data := body.Bytes()
+	return w.Bytes(), nil
+}
 
-	var out stream.ProtocolWriter
-	if !c.Compression {
-		out.WriteVarInt(len(data))
-		out.Write(data)
-		return out.Bytes(), nil
+// appendFrame appends the frame for body (packet ID and data) to dst:
+// length-prefixed, and in the compressed format when compressed is set,
+// with bodies at or above the threshold zlib-compressed.
+func appendFrame(dst, body []byte, compressed bool) []byte {
+	if !compressed {
+		dst = appendVarInt(dst, len(body))
+		return append(dst, body...)
 	}
+	if len(body) < config.LanternConfig.Threshold {
+		dst = appendVarInt(dst, 1+len(body)) // Data Length 0 takes one byte
+		dst = append(dst, 0)
+		return append(dst, body...)
+	}
+	zb := zbufPool.Get().(*bytes.Buffer)
+	zb.Reset()
+	zw := zlibWriter(zb)
+	zw.Write(body)
+	zw.Close()
+	zlibPool.Put(zw)
 
-	var payload stream.ProtocolWriter
-	if len(data) < config.LanternConfig.Threshold {
-		payload.WriteVarInt(0)
-		payload.Write(data)
-	} else {
-		payload.WriteVarInt(len(data))
-		if c.zw == nil {
-			level := config.LanternConfig.CompressionLevel
-			if level < zlib.HuffmanOnly || level > zlib.BestCompression {
-				level = zlib.DefaultCompression
-			}
-			c.zw, _ = zlib.NewWriterLevel(&payload.Buffer, level)
-		} else {
-			c.zw.Reset(&payload.Buffer)
-		}
-		c.zw.Write(data)
-		if err := c.zw.Close(); err != nil {
-			return nil, err
-		}
+	var dl [5]byte
+	dataLength := appendVarInt(dl[:0], len(body))
+	dst = appendVarInt(dst, len(dataLength)+zb.Len())
+	dst = append(dst, dataLength...)
+	dst = append(dst, zb.Bytes()...)
+	zbufPool.Put(zb)
+	return dst
+}
+
+func appendVarInt(dst []byte, v int) []byte {
+	u := uint32(int32(v))
+	for u >= 0x80 {
+		dst = append(dst, byte(u)|0x80)
+		u >>= 7
 	}
-	out.WriteVarInt(payload.Len())
-	out.Write(payload.Bytes())
-	return out.Bytes(), nil
+	return append(dst, byte(u))
+}
+
+// zlib writers are large, so they are pooled rather than kept per connection.
+var (
+	zlibPool sync.Pool
+	zbufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+)
+
+func zlibWriter(w io.Writer) *zlib.Writer {
+	if zw, ok := zlibPool.Get().(*zlib.Writer); ok {
+		zw.Reset(w)
+		return zw
+	}
+	level := config.LanternConfig.CompressionLevel
+	if level < zlib.HuffmanOnly || level > zlib.BestCompression {
+		level = zlib.DefaultCompression
+	}
+	zw, _ := zlib.NewWriterLevel(w, level)
+	return zw
+}
+
+// Prepared is a packet encoded once for sending to many connections, so a
+// broadcast does not re-encode (or re-compress) it for every recipient.
+// Changing the packet after Prepare does not affect what is sent.
+type Prepared struct {
+	registered     bool
+	err            error
+	body           []byte
+	plain          []byte
+	compressOnce   sync.Once
+	compressedForm []byte
+}
+
+// Prepare encodes p for WritePrepared.
+func Prepare(p protocol.PacketOut) *Prepared {
+	id := packet.GetPacketIDFromClientPacket(reflect.TypeOf(p).Elem())
+	if id == -1 {
+		return &Prepared{}
+	}
+	var w stream.ProtocolWriter
+	body, err := encodeBody(&w, p, int(id))
+	if err != nil {
+		return &Prepared{registered: true, err: fmt.Errorf("encode %T: %w", p, err)}
+	}
+	return &Prepared{registered: true, body: body, plain: appendFrame(nil, body, false)}
+}
+
+func (p *Prepared) compressed() []byte {
+	p.compressOnce.Do(func() { p.compressedForm = appendFrame(nil, p.body, true) })
+	return p.compressedForm
+}
+
+// WritePrepared queues a prepared packet, like WritePacket.
+func (c *Conn) WritePrepared(p *Prepared) error {
+	if !p.registered {
+		return nil
+	}
+	if p.err != nil {
+		return p.err
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if !c.Active() {
+		return nil
+	}
+	frame := p.plain
+	if c.Compression {
+		frame = p.compressed()
+	}
+	return c.enqueue(nil, frame)
 }
 
 // writeLoop sends pending frames until the connection closes. Everything
@@ -178,11 +292,26 @@ func (c *Conn) encode(p protocol.PacketOut, id int) ([]byte, error) {
 // of blocking anyone.
 func (c *Conn) writeLoop() {
 	var batch []byte
+	var window *time.Timer
+	if c.flushDelay > 0 {
+		window = time.NewTimer(c.flushDelay)
+		window.Stop()
+	}
 	for {
 		select {
 		case <-c.wake:
 		case <-c.closed:
 			return
+		}
+		if window != nil {
+			window.Reset(c.flushDelay)
+			select {
+			case <-window.C:
+			case <-c.flushNow:
+				window.Stop()
+			case <-c.closed:
+				return
+			}
 		}
 		c.outMu.Lock()
 		batch, c.pending = c.pending, batch[:0]
@@ -289,7 +418,8 @@ func (c *Conn) Disconnect(message component.IChatComponent) {
 	c.outMu.Lock()
 	c.closeWriteReq = true
 	c.outMu.Unlock()
-	c.signal()
+	signal(c.wake)
+	signal(c.flushNow)
 	c.writeMu.Unlock()
 	c.Conn.SetReadDeadline(time.Now().Add(disconnectGrace))
 }

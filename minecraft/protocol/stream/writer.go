@@ -3,6 +3,7 @@ package stream
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"uuid"
 
 	"github.com/f-alotaibi/sealantern/minecraft/world"
@@ -42,22 +43,30 @@ func (w *ProtocolWriter) WriteUInt8(b uint8) (err error) {
 }
 
 func (w *ProtocolWriter) WriteUInt16(i uint16) (err error) {
-	err = binary.Write(&w.Buffer, binary.BigEndian, i)
+	var b [2]byte
+	binary.BigEndian.PutUint16(b[:], i)
+	_, err = w.Write(b[:])
 	return
 }
 
 func (w *ProtocolWriter) WriteLittleEndianUInt16(i uint16) (err error) {
-	err = binary.Write(&w.Buffer, binary.LittleEndian, i)
+	var b [2]byte
+	binary.LittleEndian.PutUint16(b[:], i)
+	_, err = w.Write(b[:])
 	return
 }
 
 func (w *ProtocolWriter) WriteUInt32(i uint32) (err error) {
-	err = binary.Write(&w.Buffer, binary.BigEndian, i)
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], i)
+	_, err = w.Write(b[:])
 	return
 }
 
 func (w *ProtocolWriter) WriteUInt64(i uint64) (err error) {
-	err = binary.Write(&w.Buffer, binary.BigEndian, i)
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], i)
+	_, err = w.Write(b[:])
 	return
 }
 
@@ -77,13 +86,11 @@ func (w *ProtocolWriter) WriteInt32(i int32) (err error) {
 }
 
 func (w *ProtocolWriter) WriteFloat32(i float32) (err error) {
-	err = binary.Write(&w.Buffer, binary.BigEndian, i)
-	return
+	return w.WriteUInt32(math.Float32bits(i))
 }
 
 func (w *ProtocolWriter) WriteFloat64(i float64) (err error) {
-	err = binary.Write(&w.Buffer, binary.BigEndian, i)
-	return
+	return w.WriteUInt64(math.Float64bits(i))
 }
 
 func (w *ProtocolWriter) WriteByteArray(data []byte) (err error) {

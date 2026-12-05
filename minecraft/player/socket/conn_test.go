@@ -328,3 +328,122 @@ func TestNewConnIsSmall(t *testing.T) {
 		t.Errorf("NewConn allocates %d KiB per connection, want under 16 KiB", per>>10)
 	}
 }
+
+// discardConn accepts every write instantly.
+type discardConn struct{ net.Conn }
+
+func (discardConn) Write(b []byte) (int, error)      { return len(b), nil }
+func (discardConn) SetWriteDeadline(time.Time) error { return nil }
+func (discardConn) SetReadDeadline(time.Time) error  { return nil }
+func (discardConn) Close() error                     { return nil }
+func (discardConn) RemoteAddr() net.Addr             { return &net.TCPAddr{} }
+
+func setFlushDelay(d time.Duration) func() {
+	old := FlushDelay
+	FlushDelay = d
+	return func() { FlushDelay = old }
+}
+
+func TestWritePacketSteadyStateAllocations(t *testing.T) {
+	defer setFlushDelay(0)()
+	c := NewConn(discardConn{})
+	defer c.Close()
+	p := &packet.PacketPlayEntityRelativeMove{EntityID: 7, DeltaX: 1, DeltaY: 2, DeltaZ: 3, OnGround: true}
+	for range 100 { // warm up the reusable buffers
+		c.WritePacket(p)
+	}
+	if allocs := testing.AllocsPerRun(1000, func() { c.WritePacket(p) }); allocs > 1 {
+		t.Errorf("WritePacket allocates %.1f times per packet, want at most 1", allocs)
+	}
+}
+
+// Packets sent within the flush window go out in one write.
+func TestFlushWindowCoalescesWrites(t *testing.T) {
+	defer setFlushDelay(50 * time.Millisecond)()
+	fc := &countingConn{release: make(chan struct{})}
+	close(fc.release)
+	c := NewConn(fc)
+	defer c.Close()
+	for i := range 10 {
+		c.WritePacket(&packet.PacketStatusPing{Time: uint64(i)})
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(150 * time.Millisecond)
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	if fc.data.Len() != 10*10 {
+		t.Fatalf("wrote %d bytes, want 100", fc.data.Len())
+	}
+	if fc.writes > 2 {
+		t.Errorf("10 packets within the flush window took %d writes, want at most 2", fc.writes)
+	}
+}
+
+// A disconnect must not wait for the flush window.
+func TestDisconnectIsNotDelayedByFlushWindow(t *testing.T) {
+	defer setFlushDelay(10 * time.Second)()
+	server, cl := net.Pipe()
+	defer cl.Close()
+	c := NewConn(server)
+	defer c.Close()
+	c.State = types.PLAY
+	start := time.Now()
+	c.Disconnect(nil)
+	cl.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := stream.ReadFrame(bufio.NewReader(cl), false, 0); err != nil {
+		t.Fatalf("no disconnect packet: %v", err)
+	}
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("disconnect packet arrived after %v", waited)
+	}
+}
+
+// A prepared packet is encoded once, when prepared, and sends exactly the
+// bytes WritePacket would, with or without compression.
+func TestPreparedMatchesWritePacket(t *testing.T) {
+	defer setFlushDelay(0)()
+	old := config.LanternConfig.Threshold
+	config.LanternConfig.Threshold = 64
+	defer func() { config.LanternConfig.Threshold = old }()
+
+	for _, compressed := range []bool{false, true} {
+		for _, msg := range []string{"short", strings.Repeat("long enough to compress ", 20)} {
+			p := &packet.PacketStatusResponse{Response: msg}
+			prepared := Prepare(p)
+			p.Response = "changed after prepare"
+
+			want := sent(t, compressed, func(c *Conn) { c.WritePacket(&packet.PacketStatusResponse{Response: msg}) })
+			got := sent(t, compressed, func(c *Conn) {
+				if err := c.WritePrepared(prepared); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if !bytes.Equal(got, want) {
+				t.Errorf("compressed=%v len=%d: prepared bytes differ from WritePacket", compressed, len(msg))
+			}
+		}
+	}
+}
+
+// sent returns the bytes a connection writes for one call of write.
+func sent(t *testing.T, compressed bool, write func(*Conn)) []byte {
+	t.Helper()
+	fc := &countingConn{release: make(chan struct{})}
+	close(fc.release)
+	c := NewConn(fc)
+	defer c.Close()
+	c.Compression = compressed
+	write(c)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		fc.mu.Lock()
+		n := fc.data.Len()
+		fc.mu.Unlock()
+		if n > 0 {
+			break
+		}
+	}
+	time.Sleep(10 * time.Millisecond)
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	return bytes.Clone(fc.data.Bytes())
+}
